@@ -9,8 +9,8 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "start": "node bin/modelport.mjs",
-    "dev": "node --watch bin/modelport.mjs",
+    "start": "node src/cli.mjs",
+    "dev": "node --watch src/cli.mjs",
     "test": "node --test test/unit/util.test.mjs test/e2e/api.test.mjs",
     "test:fast": "node --test --test-isolation=none test/unit/util.test.mjs test/e2e/api.test.mjs"
   }
