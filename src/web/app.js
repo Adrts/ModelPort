@@ -1698,7 +1698,7 @@ async function init() {
   bindEvents();
   if (!TOKEN || TOKEN.includes("__AMC_TOKEN__")) {
     document.body.innerHTML = `<div style="padding:40px;font-family:system-ui;color:#eee;background:#0b1016;min-height:100vh">
-      <h2>请通过本地服务打开 ModelPort</h2><p>直接打开 index.html 无法连接本地 API。请在项目目录运行 <code>node bin/modelport.mjs --open</code>。</p></div>`;
+      <h2>请通过本地服务打开 ModelPort</h2><p>直接打开 index.html 无法连接本地 API。请在项目目录运行 <code>node src/cli.mjs --open</code>。</p></div>`;
     return;
   }
   try {

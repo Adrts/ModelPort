@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { startServer } from "../src/server/app.mjs";
+import { startServer } from "./server/app.mjs";
 
 const args = process.argv.slice(2);
 function flag(name) {
