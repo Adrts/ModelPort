@@ -1,0 +1,85 @@
+import os from "node:os";
+import path from "node:path";
+import { realpath } from "node:fs/promises";
+
+export function resolveHome(env = process.env) {
+  if (env.AMC_HOME && env.AMC_HOME.trim()) return path.resolve(env.AMC_HOME.trim());
+  return os.homedir();
+}
+
+export function resolveDataDir(home, env = process.env) {
+  if (env.AMC_DATA_DIR && env.AMC_DATA_DIR.trim()) return path.resolve(env.AMC_DATA_DIR.trim());
+  return path.join(home, ".modelport");
+}
+
+export function configPaths(home, env = process.env) {
+  const xdgConfig = env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config");
+  const opencodeDir = path.join(xdgConfig, "opencode");
+  const piAgentDir = env.PI_CODING_AGENT_DIR?.trim() || path.join(home, ".pi", "agent");
+  const dshProfiles = path.join(env.DSH_HOME?.trim() || path.join(home, ".dsh"), "profiles");
+  const dshProfile = env.DSH_PROFILE?.trim() || "desktop";
+  const dshProfileDir = env.DSH_PROFILE_DIR?.trim() || path.join(dshProfiles, dshProfile);
+  return {
+    opencode: {
+      dir: opencodeDir,
+      json: path.join(opencodeDir, "opencode.json"),
+      jsonc: path.join(opencodeDir, "opencode.jsonc"),
+    },
+    pi: {
+      dir: piAgentDir,
+      models: path.join(piAgentDir, "models.json"),
+      settings: path.join(piAgentDir, "settings.json"),
+      auth: path.join(piAgentDir, "auth.json"),
+    },
+    dsh: {
+      dir: dshProfileDir,
+      patch: path.join(dshProfileDir, "cordis.patch.yml"),
+      profiles: dshProfiles,
+    },
+  };
+}
+
+export function isPathInside(child, parent) {
+  const a = path.resolve(child);
+  const b = path.resolve(parent);
+  const rel = path.relative(b, a);
+  if (rel === "") return true;
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  if (process.platform === "win32") {
+    const lower = rel.toLowerCase();
+    return !lower.startsWith("..");
+  }
+  return true;
+}
+
+/**
+ * Validate a user supplied config path. The path must stay inside `home` and
+ * keep one of the allowed basenames (so the app can never be used as an
+ * arbitrary file writer by a stray request).
+ */
+export async function validateConfigPath(candidate, home, allowedBasenames) {
+  if (!candidate) return null;
+  const resolved = path.resolve(candidate);
+  const basename = path.basename(resolved).toLowerCase();
+  if (!allowedBasenames.includes(basename)) {
+    throw new Error(`配置文件名必须是 ${allowedBasenames.join(" / ")}`);
+  }
+  if (!isPathInside(resolved, home)) {
+    throw new Error(`配置路径必须位于 ${home} 内`);
+  }
+  let probe = path.dirname(resolved);
+  const root = path.parse(probe).root;
+  while (probe !== root) {
+    try {
+      const real = await realpath(probe);
+      if (!isPathInside(real, await realpath(home))) {
+        throw new Error(`配置路径解析后必须位于 ${home} 内`);
+      }
+      return resolved;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      probe = path.dirname(probe);
+    }
+  }
+  return resolved;
+}
