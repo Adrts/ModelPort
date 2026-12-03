@@ -1,0 +1,236 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { enrichModel } from "./enrich.mjs";
+import { configPaths, isPathInside } from "./paths.mjs";
+import { parseJsonc } from "./util.mjs";
+
+function readOptional(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function resolveKey(value, env) {
+  if (typeof value !== "string" || !value) return { apiKey: "", keyEnv: "" };
+  const braced = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value.trim());
+  const dollar = /^\$([A-Za-z_][A-Za-z0-9_]*)$/.exec(value.trim());
+  const opencodeEnv = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value.trim());
+  const name = braced?.[1] || dollar?.[1] || opencodeEnv?.[1] || "";
+  if (name) return { apiKey: env[name] || "", keyEnv: name };
+  if (value.startsWith("!") || value.startsWith("$$")) return { apiKey: "", keyEnv: "" };
+  return { apiKey: value, keyEnv: "" };
+}
+
+export function protocolFromPackage(pkg = "", npm = "") {
+  const value = `${pkg} ${npm}`.toLowerCase();
+  if (value.includes("anthropic")) return "anthropic";
+  if (value.includes("google") || value.includes("gemini") || value.includes("vertex")) return null;
+  if (value.includes("openai-compatible/responses")) return "openai-responses";
+  if (value.includes("openai-compatible")) return "openai-chat";
+  if (value.includes("/openai/chat")) return "openai-chat";
+  if (value.includes("/openai/responses") || value.trim().endsWith("/openai")) return "openai-responses";
+  if (value.includes("responses")) return "openai-responses";
+  return "openai-chat";
+}
+
+function protocolFromPiApi(api) {
+  if (api === "anthropic-messages") return "anthropic";
+  if (api === "google-generative-ai" || api === "google-vertex") return null;
+  if (api === "openai-responses" || api === "openai-codex-responses") return "openai-responses";
+  return "openai-chat";
+}
+
+function rawFromOpencodeModel(key, model) {
+  const caps = model.capabilities || {};
+  const input = Array.isArray(caps.input) ? caps.input : undefined;
+  return {
+    id: model.modelID || key,
+    displayName: model.name || null,
+    contextWindow: model.limit?.context,
+    maxOutput: model.limit?.output,
+    vision: input ? input.includes("image") : undefined,
+    reasoning: caps.reasoning && typeof caps.reasoning === "object" ? Boolean(caps.reasoning.supported) : undefined,
+    tools: typeof caps.tools === "boolean" ? caps.tools : undefined,
+    modalities: input ? { input, output: Array.isArray(caps.output) ? caps.output : ["text"] } : undefined,
+  };
+}
+
+function rawFromPiModel(model) {
+  return {
+    id: model.id,
+    displayName: model.name || null,
+    contextWindow: model.contextWindow,
+    maxOutput: model.maxTokens,
+    vision: Array.isArray(model.input) ? model.input.includes("image") : undefined,
+    reasoning: typeof model.reasoning === "boolean" ? model.reasoning : undefined,
+    tools: undefined,
+    modalities: Array.isArray(model.input) ? { input: model.input, output: ["text"] } : undefined,
+  };
+}
+
+function candidateId(source, sourcePath, providerKey) {
+  return createHash("sha1").update(`${source}|${sourcePath}|${providerKey}`).digest("hex").slice(0, 12);
+}
+
+function enrichCandidateModels(candidate) {
+  const raw = candidate.rawModels || [];
+  if (!raw.length) return [];
+  return raw.map((model) => enrichModel(model));
+}
+
+function makeCandidate({ source, sourcePath, providerKey, label, providerId, protocol, baseUrl, keyInfo, rawModels, headers, warnings }) {
+  return {
+    id: candidateId(source, sourcePath, providerKey),
+    source,
+    sourcePath,
+    sourceLabel: path.basename(sourcePath),
+    providerKey,
+    label,
+    providerId,
+    protocol,
+    baseUrl,
+    apiKey: keyInfo.apiKey,
+    keyEnv: keyInfo.keyEnv,
+    hasKey: Boolean(keyInfo.apiKey || keyInfo.keyEnv),
+    keyHint: keyInfo.apiKey ? `${keyInfo.apiKey.slice(0, 4)}…${keyInfo.apiKey.slice(-4)}` : keyInfo.keyEnv ? `$${keyInfo.keyEnv}` : "",
+    headers: headers || {},
+    rawModels: rawModels || [],
+    warnings: warnings || [],
+  };
+}
+
+export function scanExistingConfigs({ home, env }) {
+  const paths = configPaths(home, env);
+  const candidates = [];
+  const warnings = [];
+
+  // -------- opencode --------
+  try {
+    const file = [paths.opencode.json, paths.opencode.jsonc].find((p) => existsSync(p));
+    if (file) {
+      const parsed = parseJsonc(readOptional(file) || "", { label: file }).value || {};
+      if (parsed.providers && typeof parsed.providers === "object") {
+        for (const [key, provider] of Object.entries(parsed.providers)) {
+          if (!provider || typeof provider !== "object") continue;
+          const protocol = protocolFromPackage(provider.package);
+          if (!protocol) {
+            warnings.push(`OpenCode 提供商 ${key} 使用已不支持的 Gemini 协议，已跳过。`);
+            continue;
+          }
+          const baseUrl = provider.settings?.baseURL || provider.baseURL || provider.settings?.baseUrl;
+          if (!baseUrl) continue;
+          const keyInfo = resolveKey(provider.settings?.apiKey || provider.apiKey, env);
+          const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) =>
+            rawFromOpencodeModel(modelKey, model || {}),
+          );
+          candidates.push(
+            makeCandidate({
+              source: "opencode",
+              sourcePath: file,
+              providerKey: key,
+              label: provider.name || key,
+              providerId: key,
+              protocol,
+              baseUrl,
+              keyInfo,
+              rawModels,
+              headers: provider.headers,
+            }),
+          );
+        }
+      } else if (parsed.provider && typeof parsed.provider === "object") {
+        // opencode v1 (legacy) shape
+        for (const [key, provider] of Object.entries(parsed.provider)) {
+          if (!provider || typeof provider !== "object") continue;
+          const protocol = protocolFromPackage(provider.npm, "");
+          if (!protocol) {
+            warnings.push(`OpenCode 提供商 ${key} 使用已不支持的 Gemini 协议，已跳过。`);
+            continue;
+          }
+          const baseUrl = provider.options?.baseURL || provider.options?.baseUrl;
+          if (!baseUrl) continue;
+          const keyInfo = resolveKey(provider.options?.apiKey || provider.apiKey, env);
+          const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) => ({
+            id: model.id || modelKey,
+            displayName: model.name || null,
+            contextWindow: model.limit?.context,
+            maxOutput: model.limit?.output,
+            vision: typeof model.attachment === "boolean" ? model.attachment : undefined,
+            reasoning: typeof model.reasoning === "boolean" ? model.reasoning : undefined,
+            tools: typeof model.tool_call === "boolean" ? model.tool_call : undefined,
+          }));
+          candidates.push(
+            makeCandidate({
+              source: "opencode",
+              sourcePath: file,
+              providerKey: key,
+              label: provider.name || key,
+              providerId: key,
+              protocol,
+              baseUrl,
+              keyInfo,
+              rawModels,
+            }),
+          );
+        }
+      }
+    }
+  } catch (error) {
+    warnings.push(`读取 OpenCode 配置失败：${error.message}`);
+  }
+
+  // -------- pi --------
+  try {
+    const file = paths.pi.models;
+    if (existsSync(file)) {
+      const parsed = parseJsonc(readOptional(file) || "", { label: file }).value || {};
+      for (const [key, provider] of Object.entries(parsed.providers || {})) {
+        if (!provider || typeof provider !== "object" || !provider.baseUrl) continue;
+        const protocol = protocolFromPiApi(provider.api);
+        if (!protocol) {
+          warnings.push(`Pi 提供商 ${key} 使用已不支持的 Gemini 协议，已跳过。`);
+          continue;
+        }
+        const keyInfo = resolveKey(provider.apiKey, env);
+        const rawModels = (provider.models || []).filter((m) => m && m.id).map(rawFromPiModel);
+        candidates.push(
+          makeCandidate({
+            source: "pi",
+            sourcePath: file,
+            providerKey: key,
+            label: provider.name || key,
+            providerId: key,
+            protocol,
+            baseUrl: provider.baseUrl,
+            keyInfo,
+            rawModels,
+            headers: provider.headers,
+          }),
+        );
+      }
+    }
+  } catch (error) {
+    warnings.push(`读取 Pi 配置失败：${error.message}`);
+  }
+
+  return { candidates: candidates.map((c) => ({ ...c, models: enrichCandidateModels(c) })), warnings };
+}
+
+export function candidateToConnection(candidate) {
+  return {
+    label: candidate.label,
+    providerId: candidate.providerId,
+    protocol: candidate.protocol,
+    baseUrl: candidate.baseUrl,
+    keyEnv: candidate.keyEnv,
+    headers: candidate.headers || {},
+    source: candidate.source,
+  };
+}
+
+export function isCandidateInsideHome(candidate, home) {
+  return isPathInside(candidate.sourcePath, home);
+}

@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://modelport.local/modelport.schema.json",
+  "title": "ModelPort internal config",
+  "description": "ModelPort 的可读内部配置。API Key 不写在这里，而保存在 credentials.json 或 apiKeyEnv 指向的环境变量中。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "providers"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "指向同目录的 modelport.schema.json"
+    },
+    "version": {
+      "const": 1
+    },
+    "providers": {
+      "type": "array",
+      "description": "提供商列表；导出各智能体配置时按这里的协议、地址、模型进行转换。",
+      "items": {
+        "$ref": "#/$defs/provider"
+      }
+    },
+    "selection": {
+      "type": "object",
+      "description": "默认勾选的模型：{ \"provider-id\": [\"model-id\"] }。",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    },
+    "agents": {
+      "type": "object",
+      "description": "各智能体的导出选项。",
+      "additionalProperties": false,
+      "properties": {
+        "opencode": {
+          "$ref": "#/$defs/agentOptions"
+        },
+        "pi": {
+          "$ref": "#/$defs/agentOptions"
+        },
+        "dsh": {
+          "$ref": "#/$defs/agentOptions"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "protocol", "baseUrl"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,47}$",
+          "description": "稳定的提供商标识，也是导出配置里的 provider id。"
+        },
+        "name": {
+          "type": "string",
+          "description": "显示名称。"
+        },
+        "protocol": {
+          "type": "string",
+          "enum": ["openai-chat", "openai-responses", "anthropic"],
+          "description": "openai-chat = Chat Completions；openai-responses = Responses；anthropic = Anthropic Messages。"
+        },
+        "baseUrl": {
+          "type": "string",
+          "description": "OpenAI 类协议通常以 /v1 结尾；Anthropic 填主机根路径（不要 /v1）。"
+        },
+        "apiKeyEnv": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "可选。密钥所在环境变量名；也可在界面里把密钥保存到本机凭据库。"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "可选的自定义请求头。"
+        },
+        "discoveredAt": {
+          "type": "string",
+          "description": "最近一次从提供商发现模型的时间（ISO 8601）。"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model"
+          }
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "发送给提供商的模型 ID。"
+        },
+        "name": {
+          "type": "string",
+          "description": "外显名称。"
+        },
+        "contextWindow": {
+          "type": ["integer", "null"],
+          "minimum": 1000,
+          "description": "上下文长度（tokens）；提供商未声明时为 null。"
+        },
+        "maxOutput": {
+          "type": ["integer", "null"],
+          "minimum": 128,
+          "description": "最大输出 tokens；提供商未声明时为 null。"
+        },
+        "vision": {
+          "type": ["boolean", "null"],
+          "description": "是否接受图片输入；提供商未声明时为 null。"
+        },
+        "reasoning": {
+          "type": ["boolean", "null"],
+          "description": "是否支持推理/思考；提供商未声明时为 null。"
+        },
+        "tools": {
+          "type": ["boolean", "null"],
+          "description": "是否支持工具调用；提供商未声明时为 null。"
+        },
+        "reasoningEfforts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "可选的推理强度枚举。"
+        },
+        "sources": {
+          "type": "object",
+          "description": "每个能力值的来源；由 ModelPort 维护，用于正确显示能力来源。",
+          "additionalProperties": false,
+          "properties": {
+            "contextWindow": { "type": "string", "enum": ["provider", "manual", "config"] },
+            "maxOutput": { "type": "string", "enum": ["provider", "manual", "config"] },
+            "vision": { "type": "string", "enum": ["provider", "manual", "config"] },
+            "reasoning": { "type": "string", "enum": ["provider", "manual", "config"] },
+            "tools": { "type": "string", "enum": ["provider", "manual", "config"] }
+          }
+        },
+        "confidence": {
+          "type": "object",
+          "description": "每个能力值的置信度；由 ModelPort 维护。",
+          "additionalProperties": false,
+          "properties": {
+            "contextWindow": { "type": "string", "enum": ["high", "low"] },
+            "maxOutput": { "type": "string", "enum": ["high", "low"] },
+            "vision": { "type": "string", "enum": ["high", "low"] },
+            "reasoning": { "type": "string", "enum": ["high", "low"] },
+            "tools": { "type": "string", "enum": ["high", "low"] }
+          }
+        },
+        "nativeVision": {
+          "type": ["boolean", "null"],
+          "description": "提供商是否原生声明多模态；由 ModelPort 维护。"
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "导出时的统一限制：输出上限，以及上下文字段按最大输入还是上下文窗口写出。",
+      "properties": {
+        "maxOutput": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "所有模型的最大输出上限（tokens）；0 表示不限制。模型未声明输出时按此上限写入，自身输出更小时保留自身值。"
+        },
+        "contextMode": {
+          "type": "string",
+          "enum": ["input", "window"],
+          "description": "input = 上下文列写出最大输入（整体窗口 - 有效输出）；window = 写出整体上下文窗口（输入 + 输出）。"
+        },
+        "contextIncludesOutput": {
+          "type": "boolean",
+          "description": "提供商返回的上下文是否包含输出。true 时最大输入 = 上下文 - 有效输出，整体窗口 = 上下文；false 时上下文本身是输入，整体窗口 = 上下文 + 有效输出。"
+        }
+      }
+    },
+    "agentOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "keyMode": {
+          "type": "string",
+          "enum": ["literal", "env", "none"]
+        },
+        "configPath": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

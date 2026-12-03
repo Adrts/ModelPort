@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="ModelPort — 一次接入，处处可用。为 opencode、Pi、DeepSeek Harness 生成模型配置。" />
+    <title>ModelPort · 智能体模型配置器</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <svg class="svg-defs" aria-hidden="true">
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 7V3m6 4V3M7 7h10v4a5 5 0 0 1-5 5v0a5 5 0 0 1-5-5V7Zm5 9v5"/></symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3m6-3v3M9 20v3m6-3v3M1 9h3m-3 6h3m16-6h3m-3 6h3"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Zm-9 10 9 5 9-5M3 17l9 5 9-5"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="m3 3 18 18M10.6 6.2A11 11 0 0 1 12 6c6.5 0 10 6 10 6a18 18 0 0 1-2.7 3.3M6.2 6.4C3.5 8.2 2 12 2 12s3.5 6 10 6a10 10 0 0 0 4-.8"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-9 0 1 15h8l1-15M10 10v7m4-7v7"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.6L3 9m0 0V4m0 5h5M4 13a8 8 0 0 0 14.6 4.6L21 15m0 0v5m0-5h-5"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 19v2h16v-2"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.5 9 8 11 4.5-2 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 2 2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2Z"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2Z"/></symbol>
+      <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v.1"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2"/></symbol>
+      <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5M12 22V12"/></symbol>
+    </svg>
+
+    <div class="app-shell">
+      <aside class="rail">
+        <div class="brand">
+          <div class="brand-mark"><span></span><span></span></div>
+          <div class="brand-text"><strong>ModelPort</strong><small>模型港 · Agent 配置器</small></div>
+        </div>
+
+        <nav class="steps" aria-label="步骤">
+          <button class="step active" data-step="connect" data-step-index="1">
+            <span class="step-index">01</span>
+            <span class="step-copy"><b>连接提供商</b><small>Key、地址、协议</small></span>
+            <span class="step-state" data-step-state="connect"></span>
+          </button>
+          <button class="step" data-step="models" data-step-index="2">
+            <span class="step-index">02</span>
+            <span class="step-copy"><b>挑选模型</b><small>能力与上下文</small></span>
+            <span class="step-state" data-step-state="models"></span>
+          </button>
+          <button class="step" data-step="targets" data-step-index="3">
+            <span class="step-index">03</span>
+            <span class="step-copy"><b>选择目标</b><small>OpenCode / Pi / DSH</small></span>
+            <span class="step-state" data-step-state="targets"></span>
+          </button>
+          <button class="step" data-step="review" data-step-index="4">
+            <span class="step-index">04</span>
+            <span class="step-copy"><b>预览并写入</b><small>差异、备份、落盘</small></span>
+            <span class="step-state" data-step-state="review"></span>
+          </button>
+        </nav>
+
+        <div class="rail-bottom">
+          <div class="rail-foot">
+            <span class="version" id="versionLabel">v0.1.0</span>
+            <button class="icon-btn" id="themeToggle" title="切换主题" aria-label="切换主题"><svg class="icon"><use href="#i-moon"></use></svg></button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="topbar-left">
+            <span class="live-dot"></span>
+            <span>本地工作台</span>
+            <span class="crumb-divider">/</span>
+            <span class="crumb-current" id="crumbCurrent">连接提供商</span>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn ghost sm" id="configBtn"><svg class="icon"><use href="#i-file"></use></svg>内部配置</button>
+            <button class="btn ghost sm" id="importBtn"><svg class="icon"><use href="#i-box"></use></svg>导入现有配置</button>
+            <button class="btn ghost sm" id="backupsBtn"><svg class="icon"><use href="#i-refresh"></use></svg>备份<span class="pill-count" id="backupCount">0</span></button>
+            <span class="secure-chip"><svg class="icon"><use href="#i-shield"></use></svg>仅本机</span>
+          </div>
+        </header>
+
+        <div class="scroll" id="scrollArea">
+          <!-- ================= CONNECT ================= -->
+          <section class="page active" id="page-connect">
+            <div class="page-head">
+              <div>
+                <div class="eyebrow">STEP 01 · CONNECT</div>
+                <h1>接入你的模型服务</h1>
+                <p class="lede">给一个 API Key 和地址，ModelPort 会拉取模型列表、自动补齐上下文与多模态能力。</p>
+              </div>
+              <div class="head-metric">
+                <span class="metric-value" id="connectionCount">0</span>
+                <span class="metric-label">个提供商已接入</span>
+              </div>
+            </div>
+
+            <div class="connect-grid">
+              <form id="connectionForm" class="card form-card" autocomplete="off">
+                <div class="card-head">
+                  <div>
+                    <h2 id="formTitle">新建提供商</h2>
+                    <p id="formSubtitle">密钥只保存在本机，不会上传到任何 ModelPort 服务。</p>
+                  </div>
+                  <span class="chip chip-accent" id="formModeChip">NEW</span>
+                </div>
+
+                <div class="field-row two">
+                  <label class="field">
+                    <span class="field-label">名称</span>
+                    <input id="connLabel" name="label" class="input" placeholder="例如：Tokenplus / 公司网关" maxlength="80" />
+                    <span class="field-hint">用于生成提供商 ID，也会显示在配置里。</span>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">协议</span>
+                    <span class="protocol-group" id="protocolGroup">
+                      <button type="button" class="protocol-btn active" data-protocol="openai-chat">Chat</button>
+                      <button type="button" class="protocol-btn" data-protocol="openai-responses">Responses</button>
+                      <button type="button" class="protocol-btn" data-protocol="anthropic">Anthropic</button>
+                    </span>
+                    <span class="field-hint" id="protocolHint">OpenAI Chat Completions · 大多数兼容服务</span>
+                  </label>
+                </div>
+
+                <label class="field">
+                  <span class="field-label">Base URL</span>
+                  <input id="connBaseUrl" name="baseUrl" class="input mono" placeholder="https://api.example.com/v1" spellcheck="false" />
+                  <span class="field-hint" id="urlHint">请填写包含版本路径的地址，例如 https://api.openai.com/v1</span>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">API Key <span class="optional" id="keyOptional">必填</span></span>
+                  <span class="input-with-action">
+                    <input id="connApiKey" name="apiKey" class="input mono" type="password" placeholder="sk-…" spellcheck="false" />
+                    <button type="button" class="icon-btn inside" id="toggleKey" aria-label="显示或隐藏密钥"><svg class="icon"><use href="#i-eye"></use></svg></button>
+                  </span>
+                  <span class="field-hint">留空则使用无鉴权端点。保存后界面只显示掩码。</span>
+                </label>
+
+                <details class="advanced">
+                  <summary>高级设置 <span>环境变量、请求头、发现路径</span></summary>
+                  <div class="advanced-body">
+                    <label class="field">
+                      <span class="field-label">密钥环境变量名 <span class="optional">可选</span></span>
+                      <input id="connKeyEnv" class="input mono" placeholder="MY_PROVIDER_API_KEY" spellcheck="false" />
+                      <span class="field-hint">生成 env 模式配置时使用；留空会按提供商 ID 自动生成。</span>
+                    </label>
+                    <label class="field">
+                      <span class="field-label">自定义请求头 <span class="optional">JSON 对象，可选</span></span>
+                      <textarea id="connHeaders" class="input mono textarea" rows="2" placeholder='{"X-Gateway-Tenant":"engineering"}' spellcheck="false"></textarea>
+                    </label>
+                    <label class="field">
+                      <span class="field-label">模型发现路径 <span class="optional">可选</span></span>
+                      <input id="connDiscoverPath" class="input mono" placeholder="/v1/models 或完整 URL" spellcheck="false" />
+                      <span class="field-hint">默认按协议自动拼接；私有网关路径不同时再填。</span>
+                    </label>
+                  </div>
+                </details>
+
+                <div class="form-error" id="formError" hidden></div>
+                <div class="form-actions">
+                  <button type="button" class="btn primary" id="saveAndDiscover"><svg class="icon"><use href="#i-spark"></use></svg><span>测试并获取模型</span></button>
+                  <button type="button" class="btn ghost" id="saveOnly">仅保存</button>
+                  <button type="button" class="btn ghost" id="cancelEdit" hidden>取消编辑</button>
+                </div>
+                <div class="security-note"><svg class="icon"><use href="#i-shield"></use></svg><span>API Key 仅写入本机凭据库（权限 600），预览中自动打码。</span></div>
+              </form>
+
+              <div class="side-stack">
+                <div class="card connections-card">
+                  <div class="card-head compact">
+                    <div><h2>已接入</h2><p id="connectionsSub">还没有提供商，从上面开始。</p></div>
+                  </div>
+                  <div class="connections-list" id="connectionsList"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ================= MODELS ================= -->
+          <section class="page" id="page-models">
+            <div class="page-head">
+              <div>
+                <div class="eyebrow">STEP 02 · MODELS</div>
+                <h1>挑选要交给智能体的模型</h1>
+                <p class="lede">能力值只采用提供商返回的数据；未声明的字段留空，每行可直接切换多模态。</p>
+              </div>
+              <div class="head-actions">
+                <button class="btn ghost sm" id="selectVisibleBtn">全选当前</button>
+                <button class="btn ghost sm" id="clearSelectionBtn">清空已选</button>
+              </div>
+            </div>
+
+            <div class="provider-tabs" id="providerTabs"></div>
+
+            <div class="card models-card">
+              <div class="table-toolbar">
+                <div class="search-box">
+                  <svg class="icon"><use href="#i-cpu"></use></svg>
+                  <input id="modelSearch" placeholder="搜索模型名称或 ID…" spellcheck="false" />
+                </div>
+                <div class="filter-chips" id="modelFilters">
+                  <button class="chip filter active" data-filter="all">全部</button>
+                  <button class="chip filter" data-filter="vision">多模态</button>
+                  <button class="chip filter" data-filter="reasoning">推理</button>
+                  <button class="chip filter" data-filter="tools">工具</button>
+                  <button class="chip filter" data-filter="missing">未声明</button>
+                </div>
+                <select id="modelSort" class="select" aria-label="排序">
+                  <option value="name">按名称</option>
+                  <option value="context">按上下文</option>
+                  <option value="selected">已选优先</option>
+                </select>
+              </div>
+              <div class="models-summary" id="modelsSummary"></div>
+              <div id="modelsTableWrap" class="models-wrap"></div>
+            </div>
+
+            <div class="page-actions">
+              <div class="selection-summary" id="selectionSummary">尚未选择模型</div>
+              <button class="btn primary" id="toTargetsBtn">下一步：选择目标 <svg class="icon"><use href="#i-arrow"></use></svg></button>
+            </div>
+          </section>
+
+          <!-- ================= TARGETS ================= -->
+          <section class="page" id="page-targets">
+            <div class="page-head">
+              <div>
+                <div class="eyebrow">STEP 03 · TARGETS</div>
+                <h1>要把配置写给谁？</h1>
+                <p class="lede">每个智能体读取不同的配置文件。协议不兼容的目标会被标出，避免写出无法使用的配置。</p>
+              </div>
+              <div class="head-metric">
+                <span class="metric-value" id="selectedModelCount">0</span>
+                <span class="metric-label">个模型待写入</span>
+              </div>
+            </div>
+
+            <div class="target-summary" id="targetSummary"></div>
+
+            <div class="card limits-card">
+              <div class="limits-head">
+                <div>
+                  <h3>导出限制</h3>
+                  <p>只影响本次写入的配置，不改动模型原始元数据。输出先取 min(模型输出, 上限)，再按需计算最大输入。</p>
+                </div>
+                <span class="chip" id="limitsPreview">—</span>
+              </div>
+              <div class="limits-grid">
+                <label class="limit-field">
+                  <span>最大输出上限</span>
+                  <input id="maxOutputLimit" class="input mono" type="number" min="0" step="1024" placeholder="0" />
+                  <small>0 = 不限制；未声明输出的模型按此上限写入，自身输出更小时保留自身值。</small>
+                </label>
+              </div>
+            </div>
+            <div class="target-grid" id="targetGrid"></div>
+
+            <div class="page-actions">
+              <div class="selection-summary" id="compatSummary"></div>
+              <button class="btn primary" id="toReviewBtn"><svg class="icon"><use href="#i-file"></use></svg>生成配置预览</button>
+            </div>
+          </section>
+
+          <!-- ================= REVIEW ================= -->
+          <section class="page" id="page-review">
+            <div class="page-head">
+              <div>
+                <div class="eyebrow">STEP 04 · REVIEW</div>
+                <h1>检查差异，然后写入</h1>
+                <p class="lede">预览中的密钥已打码。写入前会自动备份现有文件，可随时从“备份”恢复。</p>
+              </div>
+              <div class="head-actions">
+                <button class="btn ghost sm" id="regenerateBtn"><svg class="icon"><use href="#i-refresh"></use></svg>重新生成</button>
+              </div>
+            </div>
+
+            <div id="applyResult"></div>
+            <div class="plan-summary" id="planSummary"></div>
+            <div class="review-layout" id="reviewLayout">
+              <div class="card file-list-card">
+                <div class="card-head compact"><div><h2>将写入的文件</h2><p id="fileListSub">等待生成…</p></div></div>
+                <div class="file-list" id="fileList"></div>
+                <div class="plan-warnings" id="planWarnings"></div>
+              </div>
+              <div class="card preview-card">
+                <div class="preview-head" id="previewHead">
+                  <div class="preview-path"><span class="file-dot"></span><code id="previewPath">—</code></div>
+                  <div class="preview-actions">
+                    <button class="btn ghost xs" id="copyPreviewBtn"><svg class="icon"><use href="#i-copy"></use></svg>复制</button>
+                    <button class="btn ghost xs" id="revealBtn"><svg class="icon"><use href="#i-eye"></use></svg>显示密钥</button>
+                    <button class="btn ghost xs" id="downloadBtn"><svg class="icon"><use href="#i-download"></use></svg>下载</button>
+                    <span class="diff-toggle"><button class="chip filter active" data-view="diff">差异</button><button class="chip filter" data-view="full">完整</button></span>
+                  </div>
+                </div>
+                <div class="preview-warning" id="previewWarning" hidden></div>
+                <pre class="code-preview" id="codePreview"><span class="muted">生成预览后显示…</span></pre>
+                <div class="preview-notes" id="previewNotes"></div>
+              </div>
+            </div>
+
+            <div class="apply-bar">
+              <label class="checkline"><input type="checkbox" id="backupToggle" checked /><span>写入前备份现有文件</span></label>
+              <div class="apply-actions">
+                <span class="apply-note" id="applyNote">尚未生成计划</span>
+                <button class="btn primary" id="applyBtn" disabled>应用配置</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div id="modalRoot"></div>
+    <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+
+    <script>
+      window.__AMC_TOKEN__ = "%%AMC_TOKEN%%";
+      window.__AMC_VERSION__ = "%%AMC_VERSION%%";
+    </script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
