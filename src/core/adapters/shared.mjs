@@ -5,6 +5,7 @@ export const PROTOCOLS = {
     id: "openai-chat",
     label: "OpenAI Chat Completions",
     short: "Chat",
+    hint: "大多数兼容服务；Base URL 通常以 /v1 结尾",
     piApi: "openai-completions",
     opencodePackage: "@opencode/ai/providers/openai-compatible",
   },
@@ -12,6 +13,7 @@ export const PROTOCOLS = {
     id: "openai-responses",
     label: "OpenAI Responses",
     short: "Responses",
+    hint: "适合需要 Responses API 的客户端；并非所有兼容网关都实现了它",
     piApi: "openai-responses",
     opencodePackage: "@opencode/ai/providers/openai-compatible/responses",
   },
@@ -19,6 +21,7 @@ export const PROTOCOLS = {
     id: "anthropic",
     label: "Anthropic Messages",
     short: "Anthropic",
+    hint: "Anthropic Messages 协议；Base URL 填主机根路径或 /anthropic 前缀",
     piApi: "anthropic-messages",
     opencodePackage: "@opencode/ai/providers/anthropic-compatible",
   },
@@ -48,10 +51,8 @@ export function targetBaseUrl(protocol, baseUrl) {
 }
 
 /**
- * Apply the user's export limits.
- * - maxOutput is capped globally, but a smaller model output is preserved.
- * - Some frameworks' "context" field means max input, not total window.
- *   When the provider's context includes output, max input = context - output.
+ * Apply the user's export limits. Exporters write the provider's contextWindow
+ * as the combined window; only maxOutput is capped here.
  */
 export function resolveModelLimits(model, limits = {}) {
   const context = Number(model.contextWindow);
@@ -66,23 +67,10 @@ export function resolveModelLimits(model, limits = {}) {
     : hasCap
       ? Math.min(rawOutput, capValue)
       : rawOutput;
-  const contextIncludesOutput = limits?.contextIncludesOutput !== false;
-  // Without a declared output there is nothing to subtract/add: write the
-  // provider's context as-is instead of dropping it entirely.
-  const effectiveOutput = maxOutput ?? 0;
-  const maxInput =
-    rawContext === null ? null : Math.max(1, contextIncludesOutput ? rawContext - effectiveOutput : rawContext);
-  const totalContext = rawContext === null ? null : contextIncludesOutput ? rawContext : rawContext + effectiveOutput;
-  const contextMode = limits?.contextMode === "window" ? "window" : "input";
   return {
     rawContext,
     rawOutput,
-    totalContext,
     maxOutput,
-    maxInput,
-    exportContext: contextMode === "window" ? totalContext : maxInput,
-    contextMode,
-    contextIncludesOutput,
     capped: maxOutput !== null && rawOutput !== null && maxOutput < rawOutput,
   };
 }

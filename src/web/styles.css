@@ -904,6 +904,13 @@ textarea:disabled {
   display: block;
 }
 
+/* Edge/Chromium injects a native reveal icon into password inputs;
+   the app has its own eye toggle, so suppress the built-in one. */
+.input::-ms-reveal,
+.input::-ms-clear {
+  display: none;
+}
+
 .input-with-action .input {
   padding-right: 44px;
 }
@@ -1004,6 +1011,7 @@ textarea:disabled {
   color: var(--danger);
   font-size: 11.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .form-actions {
@@ -1582,6 +1590,7 @@ textarea:disabled {
   margin-top: 8px;
   font-size: 10px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .probe-result.ok {
@@ -1706,6 +1715,13 @@ textarea:disabled {
   height: 34px;
   font-size: 11px;
   border-radius: 8px;
+}
+
+.limit-field .diff-toggle {
+  align-self: flex-start;
+  height: 34px;
+  align-items: center;
+  margin-left: 0;
 }
 
 .limit-field small {
@@ -1850,26 +1866,6 @@ textarea:disabled {
 .switch input:disabled + span {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.switch.mini {
-  width: 30px;
-  height: 18px;
-}
-
-.switch.mini span::after {
-  width: 12px;
-  height: 12px;
-  top: 3px;
-  left: 3px;
-}
-
-.switch.mini input:checked + span::after {
-  transform: translateX(12px);
-}
-
-.switch.mini:hover span {
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .target-meta {
@@ -2594,6 +2590,7 @@ html[data-theme="light"] .modal-overlay {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: min(390px, calc(100vw - 40px));
   max-width: 390px;
 }
 
@@ -2609,6 +2606,13 @@ html[data-theme="light"] .modal-overlay {
   font-size: 11.5px;
   line-height: 1.5;
   animation: toastIn 0.24s var(--ease);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast > div {
+  flex: 1;
+  min-width: 0;
 }
 
 .toast.success {

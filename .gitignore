@@ -1,25 +1,6 @@
 node_modules/
-.data/
 .modelport/
-research/
-research-data/
 .tmp/
 .screenshots/
-tmpwrite/
-.tmp-catalog/
 *.log
-.DS_Store
 Thumbs.db
-.write-test
-
-# 位图图片不入库；SVG 为文本资源，允许提交
-*.png
-*.jpg
-*.jpeg
-*.gif
-*.webp
-*.bmp
-*.ico
-*.avif
-*.tif
-*.tiff

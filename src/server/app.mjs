@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { applyOverrides, validateOverrides } from "../core/enrich.mjs";
+import { PROTOCOLS } from "../core/adapters/shared.mjs";
 import { scanExistingConfigs } from "../core/importers.mjs";
 import {
   configFromState,
@@ -29,7 +30,6 @@ const PUBLIC_DIR = path.join(ROOT, "src", "web");
 const BUNDLED_DIR = path.join(ROOT, "src", "resources");
 const APP_NAME = "ModelPort";
 const APP_VERSION = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).version || "0.0.0";
-const PROTOCOLS = new Set(["openai-chat", "openai-responses", "anthropic"]);
 const RESERVED_PROVIDER_IDS = new Set([
   "openai",
   "ollama",
@@ -89,7 +89,7 @@ function safeEqual(a, b) {
 }
 
 function validateProtocol(value) {
-  if (!PROTOCOLS.has(value)) throw new UserError("不支持的协议类型。", { code: "invalid_protocol" });
+  if (!PROTOCOLS[value]) throw new UserError("不支持的协议类型。", { code: "invalid_protocol" });
   return value;
 }
 
@@ -353,6 +353,7 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
       }
       const staticMap = {
         "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+        "/cap-badges.mjs": ["cap-badges.mjs", "text/javascript; charset=utf-8"],
         "/styles.css": ["styles.css", "text/css; charset=utf-8"],
         "/favicon.svg": ["favicon.svg", "image/svg+xml"],
         "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json"],
@@ -395,11 +396,7 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
             count: store.get().backups.length,
             latest: store.get().backups.at(-1) || null,
           },
-          protocols: [
-            { id: "openai-chat", label: "OpenAI Chat Completions", hint: "大多数兼容服务；Base URL 通常以 /v1 结尾" },
-            { id: "openai-responses", label: "OpenAI Responses", hint: "适合需要 Responses API 的客户端；并非所有兼容网关都实现了它" },
-            { id: "anthropic", label: "Anthropic Messages", hint: "Anthropic Messages 协议；Base URL 填主机根路径或 /anthropic 前缀" },
-          ],
+          protocols: Object.values(PROTOCOLS).map(({ id, label, short, hint }) => ({ id, label, short, hint })),
         });
         return;
       }
@@ -597,6 +594,12 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
 
       if (method === "GET" && pathname === "/api/backups") {
         json(res, 200, { backups: planner.listBackups(100), home });
+        return;
+      }
+
+      if (method === "DELETE" && pathname === "/api/backups") {
+        const result = await planner.clearBackups();
+        json(res, 200, result);
         return;
       }
 

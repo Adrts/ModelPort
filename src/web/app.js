@@ -1,20 +1,13 @@
 /* ModelPort frontend — no framework, no build step. */
+import { capabilityBadges } from "./cap-badges.mjs";
+
 const TOKEN = String(window.__AMC_TOKEN__ || "");
 const VERSION = String(window.__AMC_VERSION__ || "0.1.0");
 const STORAGE_KEY = "modelport.targets.v1";
 const THEME_KEY = "modelport.theme";
-
-const TARGET_DEFAULTS = {
-  opencode: { enabled: true, keyMode: "literal", configPath: "" },
-  pi: { enabled: true, keyMode: "literal", configPath: "" },
-  dsh: { enabled: true, keyMode: "env", configPath: "" },
-};
-
-const PROTOCOL_META = {
-  "openai-chat": { label: "OpenAI Chat Completions", short: "Chat", hint: "大多数兼容服务；Base URL 通常以 /v1 结尾" },
-  "openai-responses": { label: "OpenAI Responses", short: "Responses", hint: "适合需要 Responses API 的客户端；并非所有兼容网关都实现了它" },
-  anthropic: { label: "Anthropic Messages", short: "Anthropic", hint: "Anthropic Messages 协议；Base URL 填主机根路径或 /anthropic 前缀" },
-};
+const REASONING_MODE_KEY = "modelport.reasoning-mode.v1";
+const REASONING_MODES = ["follow", "on", "off"];
+const REASONING_MODE_LABELS = { follow: "跟随提供商", on: "全开推理", off: "全不开推理" };
 
 const state = {
   server: null,
@@ -31,12 +24,14 @@ const state = {
   filters: { query: "", filter: "all", sort: "name" },
   expandedKey: null,
   targetOptions: loadTargetOptions(),
+  reasoningMode: loadReasoningMode(),
   limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
   preferencesInitialized: false,
   persistTimer: null,
   persistErrorShown: false,
   plan: null,
   planApplied: false,
+  planGenerating: false,
   appliedResults: null,
   activeFileId: null,
   viewMode: "diff",
@@ -86,12 +81,16 @@ function timeAgo(iso) {
   return `${Math.floor(hours / 24)} 天前`;
 }
 
+function protocolMeta(protocol) {
+  return state.protocols.find((p) => p.id === protocol) || null;
+}
+
 function protocolShort(protocol) {
-  return PROTOCOL_META[protocol]?.short || protocol;
+  return protocolMeta(protocol)?.short || protocol;
 }
 
 function protocolLabel(protocol) {
-  return PROTOCOL_META[protocol]?.label || protocol;
+  return protocolMeta(protocol)?.label || protocol;
 }
 
 function basename(file) {
@@ -172,18 +171,35 @@ function toggleTheme() {
   applyTheme(next);
 }
 
-/* ------------------------------------------------------------------ target options */
-function loadTargetOptions() {
-  const defaults = JSON.parse(JSON.stringify(TARGET_DEFAULTS));
+/* ------------------------------------------------------------- reasoning mode */
+function loadReasoningMode() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-    for (const [id, value] of Object.entries(saved)) {
-      defaults[id] = { ...(defaults[id] || {}), ...(value || {}) };
-    }
+    const mode = localStorage.getItem(REASONING_MODE_KEY);
+    return REASONING_MODES.includes(mode) ? mode : "follow";
+  } catch {
+    return "follow";
+  }
+}
+
+function saveReasoningMode() {
+  try {
+    localStorage.setItem(REASONING_MODE_KEY, state.reasoningMode);
   } catch {
     /* ignore */
   }
-  return defaults;
+}
+
+/* ------------------------------------------------------------------ target options */
+function targetDefaults() {
+  return Object.fromEntries(state.targets.map((target) => [target.id, { ...(target.defaults || {}) }]));
+}
+
+function loadTargetOptions() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
 }
 
 function saveTargetOptions() {
@@ -195,7 +211,10 @@ function saveTargetOptions() {
 }
 
 function optionsFor(targetId) {
-  if (!state.targetOptions[targetId]) state.targetOptions[targetId] = { ...(TARGET_DEFAULTS[targetId] || {}) };
+  if (!state.targetOptions[targetId]) {
+    const target = state.targets.find((t) => t.id === targetId);
+    state.targetOptions[targetId] = target ? { ...(target.defaults || {}) } : {};
+  }
   return state.targetOptions[targetId];
 }
 
@@ -216,18 +235,9 @@ function effectiveLimits(model) {
   const cap = Number(state.limits.maxOutput) || 0;
   const hasCap = cap > 0;
   const maxOutput = output === null ? (hasCap ? cap : null) : hasCap ? Math.min(output, cap) : output;
-  const includesOutput = state.limits.contextIncludesOutput !== false;
-  const effectiveOutput = maxOutput ?? 0;
-  const maxInput = context === null ? null : Math.max(1, includesOutput ? context - effectiveOutput : context);
-  const totalContext = context === null ? null : includesOutput ? context : context + effectiveOutput;
-  const exportContext = state.limits.contextMode === "window" ? totalContext : maxInput;
   return {
     rawContext: context,
-    rawOutput: output,
-    totalContext,
     maxOutput,
-    maxInput,
-    exportContext,
     capped: maxOutput !== null && output !== null && maxOutput < output,
   };
 }
@@ -243,10 +253,10 @@ function applyServerPreferences(preferences = {}) {
   }
   state.selection = nextSelection;
 
-  const defaults = JSON.parse(JSON.stringify(TARGET_DEFAULTS));
-  for (const [targetId, targetDefaults] of Object.entries(defaults)) {
+  const defaults = targetDefaults();
+  for (const [targetId, targetDefaultsValue] of Object.entries(defaults)) {
     const saved = preferences.agents?.[targetId];
-    state.targetOptions[targetId] = { ...targetDefaults, ...(saved && typeof saved === "object" ? saved : {}) };
+    state.targetOptions[targetId] = { ...targetDefaultsValue, ...(saved && typeof saved === "object" ? saved : {}) };
   }
 
   state.limits = normalizeUiLimits(preferences.limits || state.limits);
@@ -271,8 +281,8 @@ async function persistPreferences() {
     selection[connection.providerId] = [...set];
   }
   const agents = {};
-  for (const targetId of Object.keys(TARGET_DEFAULTS)) {
-    agents[targetId] = { ...optionsFor(targetId) };
+  for (const target of state.targets) {
+    agents[target.id] = { ...optionsFor(target.id) };
   }
   try {
     await api("/api/preferences", { method: "PUT", body: { selection, agents, limits: state.limits } });
@@ -338,10 +348,18 @@ function toggleModel(connectionId, modelId, checked) {
 }
 
 /* ------------------------------------------------------------------ state refresh */
+/* Connection display order: alphabetical by label, shared by the provider
+   cards on step 1 and the provider tabs on step 2 (and everywhere else). */
+function sortConnections(list) {
+  return [...(list || [])].sort(
+    (a, b) => String(a.label || "").localeCompare(String(b.label || ""), "zh-CN") || String(a.id).localeCompare(String(b.id)),
+  );
+}
+
 async function refreshState({ render = true, applyPreferences = false } = {}) {
   const data = await api("/api/state");
   state.server = data.app;
-  state.connections = data.connections || [];
+  state.connections = sortConnections(data.connections);
   state.targets = data.targets || [];
   state.protocols = data.protocols || [];
   state.settings = data.settings || {};
@@ -438,7 +456,7 @@ function syncFormChrome() {
     : "密钥只保存在本机，不会上传到任何 ModelPort 服务。";
   $("#formModeChip").textContent = editing ? "EDIT" : "NEW";
   $("#cancelEdit").hidden = !editing;
-  const meta = PROTOCOL_META[state.protocol] || PROTOCOL_META["openai-chat"];
+  const meta = protocolMeta(state.protocol) || protocolMeta("openai-chat") || { hint: "" };
   $("#protocolHint").textContent = meta.hint;
   $$(".protocol-btn").forEach((button) => button.classList.toggle("active", button.dataset.protocol === state.protocol));
   $("#keyOptional").textContent = editing ? "留空保持不变" : "必填";
@@ -691,16 +709,6 @@ function renderModelsTable() {
       const src = sourceInfo(model);
       const confidence = model.confidence?.contextWindow || "";
       const applied = effectiveLimits(model);
-      const nativeVision = model.nativeVision === true;
-      const visionState = model.vision === true
-        ? model.sources?.vision === "manual" && !nativeVision
-          ? "forced"
-          : "native"
-        : model.vision === false && nativeVision
-          ? "disabled"
-          : model.vision === null || model.vision === undefined
-            ? "unknown"
-            : "off";
       return `<tr class="model-row ${isSelected ? "selected" : ""} ${expanded ? "expanded" : ""}" data-row-key="${esc(key)}">
         <td><input type="checkbox" class="checkbox model-check" data-conn="${esc(connection.id)}" data-model="${esc(model.id)}" ${isSelected ? "checked" : ""} aria-label="选择 ${esc(model.displayName || model.id)}" /></td>
         <td class="model-name">
@@ -709,12 +717,9 @@ function renderModelsTable() {
         </td>
         <td><span class="confidence-dot ${confidence}" title="${esc(confidence)}"></span><span class="num-cell">${formatTokens(model.contextWindow)}</span></td>
         <td><span class="num-cell">${formatTokens(applied.maxOutput)}${applied.capped ? `<span class="est" title="已按最大输出上限 ${formatTokens(state.limits.maxOutput)} 截断">↓</span>` : ""}</span></td>
-        <td><label class="switch mini" title="是否接受图片输入"><input type="checkbox" class="vision-toggle" data-conn="${esc(connection.id)}" data-model="${esc(model.id)}" ${model.vision ? "checked" : ""} aria-label="多模态" /><span></span></label></td>
-        <td><div class="cap-badges">
-          <span class="cap ${visionState === "native" ? "on" : visionState === "forced" ? "forced" : "none"}" title="${visionState === "native" ? "原生多模态" : visionState === "forced" ? "手动开启的多模态，提供商未声明支持" : visionState === "disabled" ? "原生多模态，已手动关闭" : visionState === "unknown" ? "提供商未声明多模态能力" : "不支持多模态"}">${visionState === "native" ? "多模态" : visionState === "forced" ? "多模态·强开" : visionState === "disabled" ? "多模态·关" : visionState === "unknown" ? "多模态·未知" : "无多模态"}</span>
-          <span class="cap ${model.reasoning === true ? "reason" : "none"}" title="${typeof model.reasoning === "boolean" ? "" : "提供商未声明推理能力"}">${typeof model.reasoning === "boolean" ? "推理" : "推理·未知"}</span>
-          <span class="cap ${model.tools === true ? "on" : "none"}" title="${typeof model.tools === "boolean" ? "" : "提供商未声明工具能力"}">${typeof model.tools === "boolean" ? "工具" : "工具·未知"}</span>
-        </div></td>
+        <td><div class="cap-badges">${capabilityBadges(model)
+          .map((badge) => `<span class="cap ${badge.cls}" title="${esc(badge.title)}">${badge.label}</span>`)
+          .join("")}</div></td>
         <td><span class="source-chip ${src.cls}">${esc(src.label)}</span></td>
         <td><div class="row-actions">
           <button type="button" class="icon-btn" data-row-action="expand" title="查看与修改能力" aria-label="查看与修改能力">${icon("chevron")}</button>
@@ -722,7 +727,7 @@ function renderModelsTable() {
       </tr>
       ${
         expanded
-          ? `<tr class="expanded"><td colspan="8"><div class="model-detail">
+          ? `<tr class="expanded"><td colspan="7"><div class="model-detail">
               <div class="model-detail-grid" data-detail="${esc(key)}">
                 <div class="detail-field"><label>显示名称</label><input class="input" data-field="displayName" value="${esc(model.displayName || "")}" /></div>
                 <div class="detail-field"><label>上下文 tokens</label><input class="input mono" data-field="contextWindow" type="number" min="1000" value="${esc(model.contextWindow || "")}" /></div>
@@ -752,7 +757,7 @@ function renderModelsTable() {
     .join("");
 
   wrap.innerHTML = `<table class="models-table">
-    <thead><tr><th></th><th>模型</th><th>上下文</th><th>输出</th><th>多模态</th><th>能力</th><th>能力来源</th><th></th></tr></thead>
+    <thead><tr><th></th><th>模型</th><th>上下文</th><th>输出</th><th>能力</th><th>能力来源</th><th></th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
@@ -848,9 +853,13 @@ function renderTargets() {
   const selected = selectedModels();
   const protocols = targetProtocols();
   $("#selectedModelCount").textContent = String(selected.length);
-  $("#targetSummary").innerHTML = selected.length
+  const summary = selected.length
     ? `<span class="chip">已选 ${selected.length} 个模型</span>${[...protocols].map((p) => `<span class="chip blue">${esc(protocolLabel(p))}</span>`).join("")}`
     : `<span class="chip amber">还没有选择模型</span> 先回到第二步挑选模型。`;
+  $("#targetSummary").innerHTML = summary;
+  $("#reasoningModeControl").innerHTML = REASONING_MODES
+    .map((mode) => `<button type="button" class="chip filter ${state.reasoningMode === mode ? "active" : ""}" data-reasoning-mode="${mode}">${esc(REASONING_MODE_LABELS[mode])}</button>`)
+    .join("");
 
   const grid = $("#targetGrid");
   grid.innerHTML = state.targets
@@ -858,7 +867,10 @@ function renderTargets() {
       const compat = targetCompatibility(target);
       const options = optionsFor(target.id);
       const enabled = Boolean(options.enabled && compat.compatible);
-      const mark = { opencode: "OC", pi: "π", dsh: "DSH" }[target.id] || target.short.slice(0, 2).toUpperCase();
+      const mark = target.mark || target.short.slice(0, 2).toUpperCase();
+      const keyModeOptions = (target.keyModes || [])
+        .map((mode) => `<option value="${esc(mode)}" ${options.keyMode === mode ? "selected" : ""}>${esc(target.keyModeLabels?.[mode] || mode)}</option>`)
+        .join("");
       const skippedText = compat.skipped.length
         ? `已选提供商中的 ${compat.skipped.map((p) => protocolShort(p)).join(" / ")} 协议无法写入此目标。`
         : "";
@@ -886,20 +898,13 @@ function renderTargets() {
           <div class="option-grid">
             <div class="option-field"><label>密钥写法</label>
               <select class="select" data-target-option="keyMode" ${enabled ? "" : "disabled"}>
-                ${
-                  target.id === "dsh"
-                    ? `<option value="env" ${options.keyMode !== "none" ? "selected" : ""}>写入 apiKeyEnv 引用</option>
-                       <option value="none" ${options.keyMode === "none" ? "selected" : ""}>不写密钥</option>`
-                    : `<option value="literal" ${options.keyMode === "literal" ? "selected" : ""}>明文写入配置</option>
-                       <option value="env" ${options.keyMode === "env" ? "selected" : ""}>环境变量引用</option>
-                       <option value="none" ${options.keyMode === "none" ? "selected" : ""}>不写密钥</option>`
-                }
+                ${keyModeOptions}
               </select>
             </div>
             <div class="option-field" style="grid-column:1/-1"><label>自定义配置路径（可选）</label><input class="input mono" data-target-option="configPath" value="${esc(options.configPath || "")}" placeholder="${esc(target.displayPath || target.path)}" ${enabled ? "" : "disabled"} /></div>
           </div>
           <div class="option-foot">
-            <span class="option-hint">${target.id === "dsh" ? "只改 profile 的 cordis.patch.yml 中 llm-pi-ai 的 providers；密钥通过 apiKeyEnv 引用。" : target.id === "opencode" ? "只更新 providers 与 models，不改默认模型。" : "只更新 Pi 的 models.json，不改 settings.json。"}</span>
+            <span class="option-hint">${esc(target.hint || "")}</span>
             <span class="chip ${enabled ? "green" : ""}">${enabled ? "将写入" : "未启用"}</span>
           </div>
         </div>
@@ -1056,7 +1061,7 @@ async function createPlan(button) {
     const data = await withBusy(button, "生成中…", () =>
       api("/api/plan", {
         method: "POST",
-        body: { selections, targets, includeCosts: false, limits: state.limits },
+        body: { selections, targets, includeCosts: false, limits: state.limits, reasoningMode: state.reasoningMode },
       }),
     );
     state.plan = data.plan;
@@ -1295,6 +1300,26 @@ async function openBackupsModal() {
       modal.bodyEl.innerHTML = `<div class="table-empty">${icon("refresh")}<b>还没有备份</b>应用配置时勾选“写入前备份现有文件”即可生成。</div>`;
       return;
     }
+    modal.footEl.innerHTML = `<button type="button" class="btn danger" data-clear-backups>${icon("trash")} 清空备份</button><button type="button" class="btn ghost" data-modal-close>关闭</button>`;
+    $("[data-clear-backups]", modal.footEl).addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "清空全部备份？",
+        message: `将永久删除 ${data.backups.length} 个备份文件（约 ${(data.backups.reduce((sum, b) => sum + (b.size || 0), 0) / 1024).toFixed(1)} KB）。现有配置文件不受影响，但之后无法再恢复到历史版本。`,
+        confirmText: "清空",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const result = await withBusy($("[data-clear-backups]", modal.footEl), "清空中…", () =>
+          api("/api/backups", { method: "DELETE", body: {} }),
+        );
+        await refreshState();
+        toast(`已清空 ${result.removed} 个备份`);
+        modal.close();
+      } catch (error) {
+        toast(error.message, { type: "error", title: "清空失败" });
+      }
+    });
     modal.bodyEl.innerHTML = `<div class="backup-list">${data.backups
       .map(
         (backup) => `<div class="backup-item">
@@ -1389,7 +1414,6 @@ async function downloadActiveFile() {
 /* ------------------------------------------------------------------ navigation */
 function canOpenStep(step) {
   if (step === "targets" && selectionTotal() === 0) return "先在第二步选择至少一个模型。";
-  if (step === "review" && !state.plan) return "先生成配置预览。";
   return "";
 }
 
@@ -1398,6 +1422,16 @@ function goStep(step, { push = true } = {}) {
   const reason = canOpenStep(step);
   if (reason) {
     toast(reason, { type: "error" });
+    return;
+  }
+  // Entering review without a plan (e.g. clicking step 04 in the rail or a
+  // #review deep link) generates one from the current selection instead of
+  // blocking; createPlan navigates here again once it succeeds.
+  if (step === "review" && !state.plan && !state.planGenerating) {
+    state.planGenerating = true;
+    Promise.resolve(createPlan(null)).finally(() => {
+      state.planGenerating = false;
+    });
     return;
   }
   state.step = step;
@@ -1518,28 +1552,6 @@ function bindEvents() {
     renderModelsTable();
   });
 
-  $("#modelsTableWrap").addEventListener("change", async (event) => {
-    const toggle = event.target.closest(".vision-toggle");
-    if (!toggle) return;
-    const connection = state.connections.find((c) => c.id === toggle.dataset.conn);
-    if (!connection) return;
-    const modelId = toggle.dataset.model;
-    const overrides = { ...(connection.overrides || {}) };
-    overrides[modelId] = { ...(overrides[modelId] || {}), vision: toggle.checked };
-    try {
-      await api(`/api/connections/${connection.id}/overrides`, { method: "PUT", body: { overrides } });
-      await refreshState({ render: false });
-      renderModels();
-      renderTargets();
-      toast(toggle.checked ? "已设为多模态" : "已设为纯文本", {
-        title: connection.models.find((m) => m.id === modelId)?.displayName || modelId,
-      });
-    } catch (error) {
-      toggle.checked = !toggle.checked;
-      toast(error.message, { type: "error", title: "保存失败" });
-    }
-  });
-
   $("#modelsTableWrap").addEventListener("click", async (event) => {
     const actionEl = event.target.closest("[data-row-action]");
     if (!actionEl) return;
@@ -1601,6 +1613,18 @@ function bindEvents() {
     state.planApplied = false;
     state.appliedResults = null;
     goStep("targets");
+  });
+
+  $("#reasoningModeControl").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-reasoning-mode]");
+    if (!button) return;
+    const mode = button.dataset.reasoningMode;
+    if (!REASONING_MODES.includes(mode) || mode === state.reasoningMode) return;
+    state.reasoningMode = mode;
+    saveReasoningMode();
+    invalidatePlan();
+    renderTargets();
+    toast(`推理模式：${REASONING_MODE_LABELS[mode]}`);
   });
 
   $("#targetGrid").addEventListener("change", (event) => {

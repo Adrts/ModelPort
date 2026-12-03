@@ -1,3 +1,4 @@
+import { targetMetadata } from "../targets.mjs";
 import { parseJsonc } from "../util.mjs";
 import {
   PROTOCOLS,
@@ -73,7 +74,7 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
   }
   if (cappedCount) {
     warnings.add(
-      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型；OpenCode 同时写入 limit.context（整体窗口）与 limit.input（最大输入）。`,
+      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型；limit.context 写提供商原值，limit.output 写有效输出。`,
     );
   }
   provider.models = models;
@@ -81,13 +82,7 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
 }
 
 export const opencodeAdapter = {
-  id: "opencode",
-  name: "OpenCode",
-  short: "OpenCode",
-  description: "开源终端 Coding Agent，支持最广的提供商协议。",
-  homepage: "https://opencode.ai",
-  compatibleProtocols: Object.keys(PROTOCOLS),
-  cliNames: ["opencode"],
+  ...targetMetadata("opencode"),
 
   detect(ctx) {
     const path = choosePath(ctx);

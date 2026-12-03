@@ -3,13 +3,14 @@ import path from "node:path";
 import { applyOverrides } from "./enrich.mjs";
 import { prettyModelName } from "./heuristics.mjs";
 import { clampInt, normalizeBaseUrl, nowIso, parseJsonc, slugify, UserError, writeFileAtomic } from "./util.mjs";
+import { defaultAgentOptions, PROTOCOL_VALUES, TARGET_IDS } from "./targets.mjs";
 
 export const CONFIG_VERSION = 1;
 export const CONFIG_FILENAME = "modelport.json";
 export const SCHEMA_FILENAME = "modelport.schema.json";
 export const CONFIG_SCHEMA_REF = `./${SCHEMA_FILENAME}`;
-export const PROTOCOL_VALUES = ["openai-chat", "openai-responses", "anthropic"];
-export const AGENT_IDS = ["opencode", "pi", "dsh"];
+export { PROTOCOL_VALUES };
+export const AGENT_IDS = TARGET_IDS;
 
 export const DEFAULT_LIMITS = {
   maxOutput: 0,
@@ -31,11 +32,7 @@ export function normalizeLimits(input = {}, warnings = []) {
   return limits;
 }
 
-export const DEFAULT_AGENT_OPTIONS = {
-  opencode: { enabled: true, keyMode: "literal", configPath: "" },
-  pi: { enabled: true, keyMode: "literal", configPath: "" },
-  dsh: { enabled: true, keyMode: "env", configPath: "" },
-};
+export const DEFAULT_AGENT_OPTIONS = defaultAgentOptions();
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));

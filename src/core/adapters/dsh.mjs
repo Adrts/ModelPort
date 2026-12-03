@@ -1,7 +1,8 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { updateDshProviders } from "../yaml-edit.mjs";
-import { PROTOCOLS, resolveModelLimits, targetBaseUrl } from "./shared.mjs";
+import { resolveModelLimits, targetBaseUrl } from "./shared.mjs";
+import { targetMetadata } from "../targets.mjs";
 
 const API_BY_PROTOCOL = {
   "openai-chat": "openai-completions",
@@ -45,25 +46,8 @@ function patchPath(ctx) {
   return path.join(pickProfileDir(ctx), "cordis.patch.yml");
 }
 
-function reasoningEffortsFor(model) {
-  const source = Array.isArray(model.reasoningEfforts) ? model.reasoningEfforts : [];
-  const levels = source
-    .map((value) => String(value).toLowerCase())
-    .filter((value) => value && !["off", "none", "default"].includes(value));
-  if (!levels.length) return null;
-  const map = {};
-  for (const level of levels) map[level] = level;
-  return map;
-}
-
 export const dshAdapter = {
-  id: "dsh",
-  name: "DeepSeek Harness",
-  short: "DSH",
-  description: "DeepSeek Harness 的模型/提供商配置（profile 的 cordis.patch.yml）。",
-  homepage: "https://github.com/deepseek-ai/deepseek-harness",
-  compatibleProtocols: Object.keys(PROTOCOLS),
-  cliNames: ["dsh"],
+  ...targetMetadata("dsh"),
 
   detect(ctx) {
     const file = patchPath(ctx);
@@ -92,7 +76,6 @@ export const dshAdapter = {
       const models = entry.models.map((model) => {
         const applied = resolveModelLimits(model, ctx.limits);
         if (applied.capped) cappedCount += 1;
-        const efforts = reasoningEffortsFor(model);
         return {
           id: model.id,
           name: model.displayName,
@@ -100,7 +83,9 @@ export const dshAdapter = {
           ...(applied.rawContext !== null ? { contextWindow: applied.rawContext } : {}),
           ...(applied.maxOutput !== null ? { maxTokens: applied.maxOutput } : {}),
           ...(typeof model.vision === "boolean" ? { input: model.vision ? ["text", "image"] : ["text"] } : {}),
-          ...(efforts ? { reasoningEfforts: efforts } : {}),
+          // DSH always disables reasoning. Omitting the field keeps llm-pi-ai's
+          // installed catalog capability, so it must be set to false explicitly.
+          reasoningEfforts: false,
         };
       });
       providers.push({
