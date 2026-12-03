@@ -42,6 +42,9 @@
         "opencode": {
           "$ref": "#/$defs/agentOptions"
         },
+        "mimo": {
+          "$ref": "#/$defs/agentOptions"
+        },
         "pi": {
           "$ref": "#/$defs/agentOptions"
         },
@@ -179,6 +182,7 @@
         "maxOutput": {
           "type": "integer",
           "minimum": 0,
+          "maximum": 20000000,
           "description": "所有模型的最大输出上限（tokens）；0 表示不限制。模型未声明输出时按此上限写入，自身输出更小时保留自身值。"
         },
         "contextMode": {

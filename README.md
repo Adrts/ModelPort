@@ -2,17 +2,18 @@
 
 > 填一次地址和密钥，把模型接进你正在用的 AI 编程助手。
 
-ModelPort 是一个在本地运行的图形界面小工具：给它一个 **Base URL + API Key**，它会自动获取该服务下的模型，并生成 **OpenCode、Pi、DeepSeek Harness** 需要的配置文件。不需要安装 npm 依赖，密钥只留在你自己的电脑上。
+ModelPort 是一个在本地运行的图形界面小工具：给它一个 **Base URL + API Key**，它会自动获取该服务下的模型，并生成 **OpenCode、MiMo Code、Pi、DeepSeek Harness** 需要的配置文件。不需要安装 npm 依赖，密钥只留在你自己的电脑上。
 
 ## 它解决什么问题
 
 每个 AI 编程助手都有自己的配置格式：
 
 - OpenCode 用 `opencode.json(c)`；
+- MiMo Code 用 `mimocode.json(c)`；
 - Pi 用 `models.json`；
 - DeepSeek Harness 用 `cordis.patch.yml`。
 
-同一个模型服务往往要在三个地方各填一遍，字段名、上下文写法、密钥格式还都不一样。手写容易出错，换一个服务又要全部重来。
+同一个模型服务往往要在几个地方各填一遍，字段名、上下文写法、密钥格式还都不一样。手写容易出错，换一个服务又要全部重来。
 
 ModelPort 把它变成一次：
 
@@ -25,9 +26,9 @@ ModelPort 把它变成一次：
 - **自动发现模型**：支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种常见协议。
 - **能力来自提供商声明**：上下文、输出、多模态、推理、工具调用等字段只采用服务实际返回的值；没声明的留空，不按模型名字瞎猜。
 - **可以手动修正**：展开模型行就能改上下文、最大输出、是否支持图片输入等，修改保存在本机。
-- **一次写入多个助手**：可以同时选中 OpenCode / Pi / DeepSeek Harness，协议不兼容的组合会提前标出。
+- **一次写入多个助手**：可以同时选中 OpenCode / MiMo Code / Pi / DeepSeek Harness，协议不兼容的组合会提前标出。
 - **写前预览 + 自动备份 + 一键恢复**：预览中的密钥会自动打码。
-- **从现有配置导入**：读取本机已有的 OpenCode / Pi 配置，不用重新填 Key。
+- **从现有配置导入**：读取本机已有的 OpenCode / MiMo Code / Pi 配置，不用重新填 Key。
 - **提供商随时可改**：名称、地址、协议、密钥都能编辑；改协议或地址后需要重新发现模型。
 - **零依赖、纯本地**：只需要 Node.js，不联网查模型目录，密钥不上传。
 
@@ -36,6 +37,7 @@ ModelPort 把它变成一次：
 | 助手 | 写入的配置文件 | 说明 |
 | --- | --- | --- |
 | **OpenCode**（V2） | `~/.config/opencode/opencode.json(c)` | 只更新 `providers`，保留其他设置 |
+| **MiMo Code** | `~/.config/mimocode/mimocode.json(c)` | 只更新 `provider`，保留其他设置 |
 | **Pi**（1.7+） | `~/.pi/agent/models.json` | 不修改 `settings.json` |
 | **DeepSeek Harness** | `~/.dsh/profiles/<profile>/cordis.patch.yml` | 只更新 `llm-pi-ai` 条目的 `providers` |
 
@@ -123,7 +125,8 @@ ModelPort 用一份人类可读的 `~/.modelport/modelport.json` 作为唯一数
 | `--offline` / `AMC_OFFLINE=1` | 兼容旧启动脚本保留，当前无实际效果 |
 | `AMC_HOME` | 覆盖“用户主目录”，主要用于测试 |
 | `AMC_DATA_DIR` | 覆盖 ModelPort 数据目录 |
-| `XDG_CONFIG_HOME` | 覆盖 OpenCode 配置根 |
+| `XDG_CONFIG_HOME` | 覆盖 OpenCode / MiMo Code 配置根 |
+| `MIMOCODE_HOME` | 覆盖 MiMo Code profile 根（全局配置在其 `config/` 下） |
 | `PI_CODING_AGENT_DIR` | 覆盖 Pi agent 目录 |
 | `DSH_PROFILE_DIR` | 覆盖 DSH profile 目录 |
 | `DSH_PROFILE` | 选择 DSH profile（默认 `desktop`） |
@@ -168,7 +171,7 @@ src/
   cli.mjs                          启动入口与参数解析
   server/app.mjs                   HTTP API、静态页、会话令牌
   core/                            模型发现、配置、生成器、备份等
-  core/adapters/                   OpenCode / Pi / DSH 适配器
+  core/adapters/                   OpenCode / MiMo Code / Pi / DSH 适配器
   web/                             前端页面（原生 HTML/CSS/JS）
   resources/                       配置 JSON Schema
 test/
@@ -184,13 +187,14 @@ test/
 - 暂不支持 Codex 与 Claude Code。
 - 只支持上述三种通用协议，不直接支持 Google Gemini 原生协议。
 - 模型能力不按名称推断，缺少的字段留空，可手动补全。
-- 只写用户级配置，不自动写项目级 `.opencode/`、`.pi/`。
+- 只写用户级配置，不自动写项目级配置（如 `.opencode/`、`.mimocode/`、`.pi/`）。
 - 为安全起见，写入路径必须在当前用户主目录（或 `AMC_HOME`）内。
 - 备份与凭据都是本机明文（权限受控），不是加密保险库。
 
 ## 参考
 
 - OpenCode：[Providers](https://opencode.ai/docs/providers/)、[Migrate from V1](https://opencode.ai/docs/migrate-v1/)、[Models](https://opencode.ai/docs/models/)
+- MiMo Code：[配置文件](https://mimo.xiaomi.com/zh/mimocode/config-files)、[模型与提供商](https://mimo.xiaomi.com/zh/mimocode/models-provider)
 - Pi 1.7：[Models](https://pi.dev/docs/models)、[Providers](https://pi.dev/docs/providers)、[pi 仓库](https://github.com/earendil-works/pi)
 - DeepSeek Harness：[仓库](https://github.com/deepseek-ai/deepseek-harness)、`@deepseek-ai/dsh-llm-pi-ai`
 
@@ -200,4 +204,4 @@ GPL-3.0-or-later。详见 [LICENSE](LICENSE)。
 
 ---
 
-**ModelPort** 不隶属于 OpenAI、Anthropic、OpenCode、Pi 或 DeepSeek 项目。所有产品名和商标归其各自所有者。
+**ModelPort** 不隶属于 OpenAI、Anthropic、OpenCode、MiMo、Pi 或 DeepSeek 项目。所有产品名和商标归其各自所有者。

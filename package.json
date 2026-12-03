@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "ModelPort — 一个本地 GUI，把任意模型提供商接入 opencode、Pi、DeepSeek Harness 等智能体。",
+  "description": "ModelPort — 一个本地 GUI，把任意模型提供商接入 opencode、MiMo Code、Pi、DeepSeek Harness 等智能体。",
   "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=20.0.0"
