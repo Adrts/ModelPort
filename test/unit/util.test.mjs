@@ -12,39 +12,29 @@ import { unifiedDiff } from "../../src/core/diff.mjs";
 import { updateDshProviders, yamlScalar } from "../../src/core/yaml-edit.mjs";
 import { prettyModelName } from "../../src/core/heuristics.mjs";
 import { protocolFromPackage } from "../../src/core/importers.mjs";
+import { capabilityBadges } from "../../src/web/cap-badges.mjs";
+import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
 
 test("resolveModelLimits writes context when output is missing", () => {
-  const applied = resolveModelLimits({ contextWindow: 128000, maxOutput: null }, { contextIncludesOutput: true });
+  const applied = resolveModelLimits({ contextWindow: 128000, maxOutput: null }, {});
   assert.equal(applied.rawContext, 128000);
   assert.equal(applied.maxOutput, null);
-  assert.equal(applied.maxInput, 128000);
-  assert.equal(applied.totalContext, 128000);
-  assert.equal(applied.exportContext, 128000);
-
-  const window = resolveModelLimits(
-    { contextWindow: 128000, maxOutput: null },
-    { contextIncludesOutput: false, contextMode: "window" },
-  );
-  assert.equal(window.totalContext, 128000);
-  assert.equal(window.exportContext, 128000);
+  assert.equal(applied.capped, false);
 });
 
 test("resolveModelLimits applies the global output cap when the provider omits output", () => {
   const applied = resolveModelLimits(
     { contextWindow: 1000000, maxOutput: null },
-    { contextIncludesOutput: true, maxOutput: 32768 },
+    { maxOutput: 32768 },
   );
   assert.equal(applied.maxOutput, 32768);
-  assert.equal(applied.maxInput, 967232);
-  assert.equal(applied.totalContext, 1000000);
   assert.equal(applied.capped, false);
 
   const uncapped = resolveModelLimits(
     { contextWindow: 1000000, maxOutput: null },
-    { contextIncludesOutput: true, maxOutput: 0 },
+    { maxOutput: 0 },
   );
   assert.equal(uncapped.maxOutput, null);
-  assert.equal(uncapped.maxInput, 1000000);
 });
 
 test("normalizeBaseUrl", () => {
@@ -159,6 +149,19 @@ test("updateDshProviders appends the entry when missing", () => {
   assert.equal(result.match(/^- id:/gm).length, 2);
 });
 
+test("updateDshProviders renders reasoningEfforts: false", () => {
+  const result = updateDshProviders("", [
+    {
+      id: "p1",
+      displayName: "P1",
+      api: "openai-completions",
+      baseURL: "https://p1/v1",
+      models: [{ id: "m1", contextWindow: 128000, maxTokens: 16000, reasoningEfforts: false }],
+    },
+  ]);
+  assert.match(result, /reasoningEfforts: false/);
+});
+
 test("yamlScalar quotes unsafe strings", () => {
   assert.equal(yamlScalar("openai-completions"), "openai-completions");
   assert.equal(yamlScalar("Model: Pro"), '"Model: Pro"');
@@ -189,4 +192,43 @@ test("maskSecretText hides keys in JSON and TOML", () => {
 
 test("prettyModelName", () => {
   assert.equal(prettyModelName("deepseek/deepseek-v4.1-flash-1017"), "DeepSeek V4.1 Flash 1017");
+});
+
+test("capability badges keep identical labels across all capability states", () => {
+  const labels = (model) => capabilityBadges(model).map((badge) => badge.label);
+  assert.deepEqual(labels({ vision: true, reasoning: true, tools: true }), ["多模态", "推理", "工具"]);
+  assert.deepEqual(labels({ vision: false, reasoning: false, tools: false }), ["多模态", "推理", "工具"]);
+  assert.deepEqual(labels({ vision: null, reasoning: null, tools: undefined }), ["多模态", "推理", "工具"]);
+  assert.deepEqual(labels({ vision: true, nativeVision: true, sources: { vision: "manual" } }), ["多模态", "推理", "工具"]);
+});
+
+test("capability badges highlight only active capabilities", () => {
+  const classes = (model) => capabilityBadges(model).map((badge) => badge.cls);
+  assert.deepEqual(classes({ vision: true, reasoning: true, tools: true, nativeVision: true }), ["on", "reason", "on"]);
+  assert.deepEqual(classes({ vision: null, reasoning: false, tools: null }), ["none", "none", "none"]);
+  assert.deepEqual(classes({ vision: true, nativeVision: false, sources: { vision: "manual" } }), ["forced", "none", "none"]);
+});
+
+test("normalizeReasoningMode falls back to follow for invalid values", () => {
+  assert.equal(normalizeReasoningMode("on"), "on");
+  assert.equal(normalizeReasoningMode("off"), "off");
+  assert.equal(normalizeReasoningMode("follow"), "follow");
+  assert.equal(normalizeReasoningMode(undefined), "follow");
+  assert.equal(normalizeReasoningMode("bogus"), "follow");
+});
+
+test("applyReasoningMode overrides reasoning on a copy and clears efforts when off", () => {
+  const model = { id: "m", reasoning: false, reasoningEfforts: ["low"], sources: { reasoning: "provider" } };
+  const on = applyReasoningMode(model, "on");
+  assert.equal(on.reasoning, true);
+  assert.deepEqual(on.reasoningEfforts, ["low"]);
+  assert.notEqual(on, model);
+  assert.equal(model.reasoning, false);
+
+  const off = applyReasoningMode(model, "off");
+  assert.equal(off.reasoning, false);
+  assert.equal("reasoningEfforts" in off, false);
+  assert.deepEqual(model.reasoningEfforts, ["low"]);
+
+  assert.equal(applyReasoningMode(model, "follow"), model);
 });

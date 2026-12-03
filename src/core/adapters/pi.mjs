@@ -1,4 +1,5 @@
 import { parseJsonc } from "../util.mjs";
+import { targetMetadata } from "../targets.mjs";
 import { PROTOCOLS, formattedCost, resolveModelLimits, targetBaseUrl } from "./shared.mjs";
 
 function choosePaths(ctx) {
@@ -24,13 +25,7 @@ function buildModel(model, includeCosts, limits) {
 }
 
 export const piAdapter = {
-  id: "pi",
-  name: "Pi",
-  short: "Pi",
-  description: "极简、可扩展的终端 Agent（earendil-works/pi）。",
-  homepage: "https://pi.dev",
-  compatibleProtocols: Object.keys(PROTOCOLS),
-  cliNames: ["pi"],
+  ...targetMetadata("pi"),
 
   detect(ctx) {
     const paths = choosePaths(ctx);
@@ -106,7 +101,7 @@ export const piAdapter = {
     }
     if (cappedCount) {
       warnings.add(
-        `已按最大输出上限 ${ctx.limits?.maxOutput} 截断 ${cappedCount} 个模型；Pi 的 contextWindow 按${ctx.limits?.contextMode === "window" ? "整体窗口" : "最大输入"}写入。`,
+        `已按最大输出上限 ${ctx.limits?.maxOutput} 截断 ${cappedCount} 个模型；contextWindow 始终写提供商原值（整体窗口）。`,
       );
     }
 

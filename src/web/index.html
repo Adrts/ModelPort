@@ -251,7 +251,6 @@
               <div class="limits-head">
                 <div>
                   <h3>导出限制</h3>
-                  <p>只影响本次写入的配置，不改动模型原始元数据。输出先取 min(模型输出, 上限)，再按需计算最大输入。</p>
                 </div>
                 <span class="chip" id="limitsPreview">—</span>
               </div>
@@ -261,6 +260,11 @@
                   <input id="maxOutputLimit" class="input mono" type="number" min="0" step="1024" placeholder="0" />
                   <small>0 = 不限制；未声明输出的模型按此上限写入，自身输出更小时保留自身值。</small>
                 </label>
+                <div class="limit-field">
+                  <span>推理能力</span>
+                  <div class="diff-toggle" id="reasoningModeControl"></div>
+                  <small>全开 / 全不开只影响本次导出，不改动模型原始元数据与逐模型覆盖项。</small>
+                </div>
               </div>
             </div>
             <div class="target-grid" id="targetGrid"></div>

@@ -1,6 +1,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
@@ -68,6 +69,13 @@ test("bootstrap exposes three targets and provider-only metadata", async () => {
   assert.equal(payload.app.name, "ModelPort");
   assert.equal(payload.targets.length, 3);
   assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "opencode", "pi"]);
+  const dsh = payload.targets.find((t) => t.id === "dsh");
+  assert.deepEqual(dsh.defaults, { enabled: true, keyMode: "env", configPath: "" });
+  assert.deepEqual(dsh.keyModes, ["env", "none"]);
+  assert.equal(dsh.mark, "DSH");
+  assert.ok(dsh.hint.includes("apiKeyEnv"));
+  assert.deepEqual(payload.protocols.map((p) => p.id), ["openai-chat", "openai-responses", "anthropic"]);
+  assert.ok(payload.protocols.every((p) => p.short && p.hint));
   assert.equal(payload.catalog, undefined);
   assert.ok(payload.app.home.endsWith("home"));
   const unauth = await request("/api/state", { auth: false });
@@ -407,6 +415,23 @@ test("backs up and restores a changed config", async () => {
   assert.ok(restoredText.length > 0);
 });
 
+test("clearing backups removes files and records", async () => {
+  const before = await request("/api/backups");
+  assert.ok(before.payload.backups.length > 0, "precondition: backups exist");
+
+  const clear = await request("/api/backups", { method: "DELETE", body: {} });
+  assert.equal(clear.status, 200, JSON.stringify(clear.payload));
+  assert.equal(clear.payload.removed, before.payload.backups.length);
+
+  const after = await request("/api/backups");
+  assert.equal(after.payload.backups.length, 0);
+  for (const record of before.payload.backups) {
+    assert.equal(existsSync(record.backupPath), false, record.backupPath);
+  }
+  const state = await request("/api/state");
+  assert.equal(state.payload.backups.count, 0);
+});
+
 test("writes a DSH profile patch and preserves other entries", async () => {
   const connection = await createConnection({
     label: "Mock Responses",
@@ -677,4 +702,55 @@ test("maintains a human-readable internal config and reloads edits", async () =>
   state = await request("/api/state");
   connection = state.payload.connections.find((c) => c.id === "mock-provider");
   assert.equal(connection.label, "Mock Provider Reloaded");
+});
+
+test("reasoningMode overrides provider declaration for OpenCode and Pi", async () => {
+  const connection = globalThis.openaiConnection;
+  const targets = [
+    { id: "opencode", enabled: true, options: { keyMode: "none" } },
+    { id: "pi", enabled: true, options: { keyMode: "none" } },
+  ];
+  const body = (reasoningMode) => ({
+    selections: [{ connectionId: connection.id, modelIds: ["flat-a"] }],
+    targets,
+    reasoningMode,
+  });
+
+  const on = await plan(body("on"));
+  assert.equal(on.status, 200, JSON.stringify(on.payload));
+  const onFiles = on.payload.plan.files;
+  const onOc = JSON.parse(onFiles.find((f) => f.targetId === "opencode").contentMasked);
+  const onPi = JSON.parse(onFiles.find((f) => f.targetId === "pi").contentMasked);
+  assert.deepEqual(onOc.providers["mock-provider"].models["flat-a"].capabilities.reasoning, { supported: true });
+  assert.equal(onPi.providers["mock-provider"].models.find((m) => m.id === "flat-a").reasoning, true);
+
+  const off = await plan(body("off"));
+  assert.equal(off.status, 200, JSON.stringify(off.payload));
+  const offFiles = off.payload.plan.files;
+  const offOc = JSON.parse(offFiles.find((f) => f.targetId === "opencode").contentMasked);
+  const offPi = JSON.parse(offFiles.find((f) => f.targetId === "pi").contentMasked);
+  assert.equal("reasoning" in offOc.providers["mock-provider"].models["flat-a"].capabilities, false);
+  assert.equal(offPi.providers["mock-provider"].models.find((m) => m.id === "flat-a").reasoning, false);
+
+  const state = await request("/api/state");
+  const stored = state.payload.connections.find((c) => c.id === connection.id).models.find((m) => m.id === "flat-a");
+  assert.equal(stored.reasoning, null);
+});
+
+test("DSH always disables reasoning regardless of reasoningMode", async () => {
+  const connection = globalThis.openaiConnection;
+  const targets = [{ id: "dsh", enabled: true, options: { keyMode: "none" } }];
+  const body = (reasoningMode) => ({
+    selections: [{ connectionId: connection.id, modelIds: ["flat-a", "mock-vision-1"] }],
+    targets,
+    reasoningMode,
+  });
+
+  for (const mode of ["follow", "on", "off"]) {
+    const result = await plan(body(mode));
+    assert.equal(result.status, 200, JSON.stringify(result.payload));
+    const text = result.payload.plan.files.find((f) => f.targetId === "dsh").contentMasked;
+    assert.equal(text.match(/reasoningEfforts: false/g)?.length, 2, `${mode}: ${text}`);
+    assert.doesNotMatch(text, /reasoningEfforts: \{\}/);
+  }
 });

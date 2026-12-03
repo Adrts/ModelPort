@@ -58,7 +58,9 @@ function renderProviderBlock(provider, indent) {
       lines.push(`${child}    input:`);
       for (const modality of model.input) lines.push(`${child}      - ${yamlScalar(modality)}`);
     }
-    if (model.reasoningEfforts && Object.keys(model.reasoningEfforts).length) {
+    if (model.reasoningEfforts === false) {
+      lines.push(`${child}    reasoningEfforts: false`);
+    } else if (model.reasoningEfforts && Object.keys(model.reasoningEfforts).length) {
       lines.push(`${child}    reasoningEfforts:`);
       for (const [level, wire] of Object.entries(model.reasoningEfforts)) {
         lines.push(`${child}      ${level}: ${wire === null ? "null" : yamlScalar(wire)}`);

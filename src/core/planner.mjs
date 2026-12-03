@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, chmod, mkdir } from "node:fs/promises";
+import { copyFile, chmod, mkdir, rm, rmdir } from "node:fs/promises";
 import {
   readFileSync,
   readdirSync,
@@ -11,23 +11,14 @@ import path from "node:path";
 import { adapters, getAdapter } from "./adapters/index.mjs";
 import { PROTOCOLS } from "./adapters/shared.mjs";
 import { applyOverrides } from "./enrich.mjs";
+import { applyReasoningMode, normalizeReasoningMode } from "./reasoning-mode.mjs";
 import { normalizeLimits } from "./modelport-config.mjs";
 import { configPaths, isPathInside, validateConfigPath } from "./paths.mjs";
+import { allowedBasenames, defaultTargetOptions, keyModesFor } from "./targets.mjs";
 import { unifiedDiff } from "./diff.mjs";
 import { maskSecretText, nowIso, slugify, UserError, writeFileAtomic } from "./util.mjs";
 
 const PLAN_TTL_MS = 30 * 60 * 1000;
-const ALLOWED_BASENAMES = {
-  opencode: ["opencode.json", "opencode.jsonc"],
-  pi: ["models.json"],
-  dsh: ["cordis.patch.yml"],
-};
-
-const TARGET_OPTION_DEFAULTS = {
-  opencode: { keyMode: "literal" },
-  pi: { keyMode: "literal" },
-  dsh: { keyMode: "env" },
-};
 
 function whichSync(command, env = process.env) {
   const pathValue = env.PATH || env.Path || "";
@@ -85,10 +76,15 @@ export function targetSummaries({ home, env, configPaths: paths }) {
       id: adapter.id,
       name: adapter.name,
       short: adapter.short,
+      mark: adapter.mark,
       description: adapter.description,
       homepage: adapter.homepage,
       compatibleProtocols: adapter.compatibleProtocols,
       protocolLabels: adapter.compatibleProtocols.map((p) => PROTOCOLS[p]?.label || p),
+      keyModes: adapter.keyModes,
+      keyModeLabels: adapter.keyModeLabels,
+      hint: adapter.hint,
+      defaults: defaultTargetOptions(adapter.id),
       ...detected,
       displayPath: displayPath(detected.path, home),
     };
@@ -96,9 +92,10 @@ export function targetSummaries({ home, env, configPaths: paths }) {
 }
 
 function sanitizeOptions(adapterId, options = {}) {
-  const base = { ...(TARGET_OPTION_DEFAULTS[adapterId] || {}), ...(options || {}) };
+  const base = { ...defaultTargetOptions(adapterId), ...(options || {}) };
+  const keyModes = keyModesFor(adapterId);
   return {
-    keyMode: ["literal", "env", "none"].includes(base.keyMode) ? base.keyMode : "literal",
+    keyMode: keyModes.includes(base.keyMode) ? base.keyMode : keyModes[0],
     configPath: typeof base.configPath === "string" && base.configPath.trim() ? path.resolve(base.configPath.trim()) : null,
   };
 }
@@ -118,11 +115,11 @@ export class Planner {
     return targetSummaries({ home: this.home, env: this.env, configPaths: this.paths });
   }
 
-  #entryFor(connection, modelIds) {
+  #entryFor(connection, modelIds, reasoningMode = "follow") {
     const wanted = new Set(modelIds);
     const models = (connection.models || [])
       .filter((m) => wanted.has(m.id))
-      .map((model) => applyOverrides(model, connection.overrides?.[model.id]));
+      .map((model) => applyReasoningMode(applyOverrides(model, connection.overrides?.[model.id]), reasoningMode));
     if (!models.length) return null;
     const providerId = connection.providerId;
     return {
@@ -139,6 +136,7 @@ export class Planner {
   }
 
   validateSelections(body) {
+    const reasoningMode = normalizeReasoningMode(body.reasoningMode);
     const selections = Array.isArray(body.selections) ? body.selections : [];
     if (!selections.length) throw new UserError("请先选择至少一个提供商和模型。", { code: "no_selection" });
     const entries = [];
@@ -150,7 +148,7 @@ export class Planner {
       }
       const ids = Array.isArray(selection.modelIds) ? [...new Set(selection.modelIds)] : [];
       if (!ids.length) continue;
-      const entry = this.#entryFor(connection, ids);
+      const entry = this.#entryFor(connection, ids, reasoningMode);
       if (!entry) throw new UserError(`模型不属于提供商「${connection.label}」。`, { code: "unknown_model" });
       if (entry.models.some((m) => m.type !== "chat")) {
         throw new UserError("只能把对话模型写入智能体配置。", { code: "non_chat_model" });
@@ -188,12 +186,13 @@ export class Planner {
         continue;
       }
       const options = sanitizeOptions(adapter.id, requested.options);
+      const reasoningMode = normalizeReasoningMode(body.reasoningMode);
       try {
         if (options.configPath) {
           options.configPath = await validateConfigPath(
             options.configPath,
             this.home,
-            ALLOWED_BASENAMES[adapter.id] || [],
+            allowedBasenames(adapter.id),
           );
         }
       } catch (error) {
@@ -255,6 +254,7 @@ export class Planner {
         entries: targetEntries,
         options,
         limits,
+        reasoningMode,
         includeCosts: Boolean(body.includeCosts ?? this.store.get().settings.includeCosts),
       };
 
@@ -502,6 +502,38 @@ export class Planner {
     return [...this.store.get().backups].reverse().slice(0, limit);
   }
 
+  /** Delete every backup file on disk and drop all backup records. */
+  async clearBackups() {
+    const records = [...this.store.get().backups];
+    const root = path.join(this.dataDir, "backups");
+    for (const record of records) {
+      // Defense in depth: never delete outside the backups directory.
+      if (!record.backupPath || !isPathInside(record.backupPath, root)) continue;
+      try {
+        await rm(record.backupPath, { force: true });
+      } catch {
+        /* keep clearing the rest */
+      }
+    }
+    try {
+      for (const dir of readdirSync(root)) {
+        const full = path.join(root, dir);
+        try {
+          if (!statSync(full).isDirectory()) continue;
+          if (!readdirSync(full).length) await rmdir(full);
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* no backups directory */
+    }
+    await this.store.mutate((state) => {
+      state.backups = [];
+    });
+    return { removed: records.length };
+  }
+
   exportPlan(planId) {
     const plan = this.getPlan(planId);
     return {
@@ -515,4 +547,4 @@ export class Planner {
   }
 }
 
-export { ALLOWED_BASENAMES, TARGET_OPTION_DEFAULTS, whichSync, displayPath, slugify };
+export { whichSync, displayPath, slugify };
