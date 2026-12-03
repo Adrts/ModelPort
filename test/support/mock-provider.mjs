@@ -49,6 +49,11 @@ export async function startMockProvider() {
       return json(200, { data: OPENAI_MODELS });
     }
 
+    if (path === "/many/v1/models") {
+      if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
+      return json(200, { data: Array.from({ length: 5001 }, (_, index) => ({ id: `many-${index}` })) });
+    }
+
     if (path === "/v1/chat/completions") {
       if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
       const model = body?.model || "";

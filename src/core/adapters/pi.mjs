@@ -96,7 +96,7 @@ export const piAdapter = {
       modelsDoc.providers[entry.providerId] = provider;
     }
 
-    if (ctx.options.keyMode === "literal") {
+    if (ctx.options.keyMode === "literal" && ctx.entries.some((entry) => entry.apiKey)) {
       warnings.add("如果 Pi 的 auth.json 中保存了同一提供商的凭据，auth.json 会优先于 models.json 中的 apiKey。");
     }
     if (cappedCount) {

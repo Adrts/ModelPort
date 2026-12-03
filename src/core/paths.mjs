@@ -15,6 +15,9 @@ export function resolveDataDir(home, env = process.env) {
 export function configPaths(home, env = process.env) {
   const xdgConfig = env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config");
   const opencodeDir = path.join(xdgConfig, "opencode");
+  const mimoDir = env.MIMOCODE_HOME?.trim()
+    ? path.join(path.resolve(env.MIMOCODE_HOME.trim()), "config")
+    : path.join(xdgConfig, "mimocode");
   const piAgentDir = env.PI_CODING_AGENT_DIR?.trim() || path.join(home, ".pi", "agent");
   const dshProfiles = path.join(env.DSH_HOME?.trim() || path.join(home, ".dsh"), "profiles");
   const dshProfile = env.DSH_PROFILE?.trim() || "desktop";
@@ -24,6 +27,13 @@ export function configPaths(home, env = process.env) {
       dir: opencodeDir,
       json: path.join(opencodeDir, "opencode.json"),
       jsonc: path.join(opencodeDir, "opencode.jsonc"),
+    },
+    mimo: {
+      dir: mimoDir,
+      // 全局目录按 config.json → mimocode.json → mimocode.jsonc 合并，后者覆盖前者。
+      config: path.join(mimoDir, "config.json"),
+      json: path.join(mimoDir, "mimocode.json"),
+      jsonc: path.join(mimoDir, "mimocode.jsonc"),
     },
     pi: {
       dir: piAgentDir,
