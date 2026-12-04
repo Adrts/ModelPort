@@ -40,12 +40,12 @@ ModelPort 把它变成一次：
 | **OpenCode**（V2） | `~/.config/opencode/opencode.json(c)` | 只更新 `providers`，保留其他设置 |
 | **MiMo Code** | `~/.config/mimocode/mimocode.json(c)` | 只更新 `provider`，保留其他设置 |
 | **Pi**（1.7+） | `~/.pi/agent/models.json` | 不修改 `settings.json` |
-| **ZCode** | `~/.zcode/v2/provider_config.json` | 只新增/更新 `providerRules` 中选中的提供商及其模型 ID；不动默认模型，也不删除已有条目（含官方 zai/bigmodel） |
+| **ZCode** | `~/.zcode/v2/provider_config.json` | 新增/更新选中提供商的 `providerRules` 及模型的 `modelConfigRules.providerModelRules`；不动默认模型，也不删除其他条目（含官方 zai/bigmodel） |
 | **DeepSeek Harness** | `~/.dsh/profiles/<profile>/cordis.patch.yml` | 只更新 `llm-pi-ai` 条目的 `providers` |
 
 支持的协议：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages。Gemini 等其他模型可以通过提供 OpenAI 兼容接口的网关接入。
 
-> ZCode 的密钥只支持明文写入（`access.apiKey` 是普通字符串，没有环境变量引用写法）。ModelPort 目前只为 ZCode 登记模型 ID，不写显示名与上下文/输出上限。文件不存在时 ModelPort 会直接创建；版本号不是 1 时拒绝写入，以免写坏整份配置。
+> ZCode 的密钥只支持明文写入（`access.apiKey` 是普通字符串，没有环境变量引用写法）。ModelPort 会登记模型 ID，并把上下文窗口、最大输出、输入类型（图片/视频/PDF）、结构化输出/联网搜索能力以及提供商声明的推理等级写入 `modelConfigRules.providerModelRules`（不写显示名）；提供商未声明的项留空，由 ZCode 沿用推荐配置。ZCode 对没有内置规则的模型默认按 1M 上下文处理，写入实际值后容量与自动压缩时机才正确。文件不存在时 ModelPort 会直接创建；版本号不是 1 时拒绝写入，以免写坏整份配置。
 >
 > 旧版 ZCode 曾把提供商写在 `~/.zcode/cli/config.json`，该格式官方文档已不再收录，ModelPort 不再读写它。
 
@@ -121,7 +121,25 @@ node src/cli.mjs --open
 
 ModelPort 用一份人类可读的 `~/.modelport/modelport.json` 作为唯一数据源，应用时才转换成各助手的配置格式；同目录会生成 `modelport.schema.json`，编辑器可据此校验。手工编辑建议在程序停止时进行，或改完点右上角「内部配置 → 重新加载磁盘文件」。
 
-导出的上下文按提供商返回的原值写入（三个助手都把它当作输入 + 输出的总窗口）；输出上限可以统一设置，模型自身输出更低时保留原值。
+模型条目按“值 + 能力分组”书写，提供商未声明的字段直接省略，不再写 `null`：
+
+```json
+{
+  "id": "gpt-4o",
+  "name": "GPT-4o",
+  "contextWindow": 128000,
+  "maxOutput": 16000,
+  "capabilities": { "vision": true, "reasoning": true, "tools": true, "structuredOutput": true },
+  "modalities": { "input": ["text", "image"], "output": ["text"] },
+  "reasoningEfforts": ["low", "high"],
+  "nativeVision": true,
+  "provenance": { "capabilities": { "vision": "manual" } }
+}
+```
+
+`provenance` 只记录非提供商来源（`manual` / `config`）；未列出的字段视为来自提供商。配置文件当前版本为 `2`。
+
+导出的上下文按提供商返回的原值写入（各目标都把它当作输入 + 输出的总窗口）；输出上限可以统一设置，模型自身输出更低时保留原值。
 
 ### 命令行参数与环境变量
 

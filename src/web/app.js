@@ -7,7 +7,33 @@ const STORAGE_KEY = "modelport.targets.v1";
 const THEME_KEY = "modelport.theme";
 const REASONING_MODE_KEY = "modelport.reasoning-mode.v1";
 const REASONING_MODES = ["follow", "on", "off"];
-const REASONING_MODE_LABELS = { follow: "跟随提供商", on: "全开推理", off: "全不开推理" };
+const REASONING_MODE_LABELS = { follow: "跟随", on: "开启", off: "关闭" };
+const REASONING_MODE_TITLES = {
+  follow: "跟随提供商的推理能力",
+  on: "本次导出强制开启推理",
+  off: "本次导出强制关闭推理",
+};
+const CAPABILITY_MODE_KEY = "modelport.capability-modes.v1";
+const CAPABILITY_MODES = ["follow", "on", "off"];
+const CAPABILITY_MODE_LABELS = { follow: "跟随", on: "开启", off: "关闭" };
+const CAPABILITY_KEYS = [
+  "vision",
+  "video",
+  "pdf",
+  "tools",
+  "structuredOutput",
+  "webSearch",
+  "midConversationSystem",
+];
+const CAPABILITY_LABELS = {
+  vision: "图片输入",
+  video: "视频输入",
+  pdf: "文件输入",
+  tools: "工具调用",
+  structuredOutput: "结构化输出",
+  webSearch: "原生联网",
+  midConversationSystem: "对话中系统消息",
+};
 
 const state = {
   server: null,
@@ -25,6 +51,7 @@ const state = {
   expandedKey: null,
   targetOptions: loadTargetOptions(),
   reasoningMode: loadReasoningMode(),
+  capabilityModes: loadCapabilityModes(),
   limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
   preferencesInitialized: false,
   persistTimer: null,
@@ -184,6 +211,29 @@ function loadReasoningMode() {
 function saveReasoningMode() {
   try {
     localStorage.setItem(REASONING_MODE_KEY, state.reasoningMode);
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ----------------------------------------------------------- capability modes */
+function loadCapabilityModes() {
+  let raw = {};
+  try {
+    raw = JSON.parse(localStorage.getItem(CAPABILITY_MODE_KEY) || "{}");
+  } catch {
+    raw = {};
+  }
+  const modes = {};
+  for (const key of CAPABILITY_KEYS) {
+    modes[key] = CAPABILITY_MODES.includes(raw?.[key]) ? raw[key] : "follow";
+  }
+  return modes;
+}
+
+function saveCapabilityModes() {
+  try {
+    localStorage.setItem(CAPABILITY_MODE_KEY, JSON.stringify(state.capabilityModes));
   } catch {
     /* ignore */
   }
@@ -649,8 +699,12 @@ function filterModels(connection) {
   const q = query.trim().toLowerCase();
   if (q) models = models.filter((m) => m.id.toLowerCase().includes(q) || (m.displayName || "").toLowerCase().includes(q));
   if (filter === "vision") models = models.filter((m) => m.vision);
+  else if (filter === "video") models = models.filter((m) => m.video);
+  else if (filter === "pdf") models = models.filter((m) => m.pdf);
   else if (filter === "reasoning") models = models.filter((m) => m.reasoning);
   else if (filter === "tools") models = models.filter((m) => m.tools);
+  else if (filter === "structured") models = models.filter((m) => m.structuredOutput);
+  else if (filter === "web") models = models.filter((m) => m.webSearch);
   else if (filter === "missing") {
     models = models.filter((m) =>
       [m.contextWindow, m.maxOutput, m.vision, m.reasoning, m.tools].some((value) => value == null),
@@ -732,10 +786,15 @@ function renderModelsTable() {
                 <div class="detail-field"><label>显示名称</label><input class="input" data-field="displayName" value="${esc(model.displayName || "")}" /></div>
                 <div class="detail-field"><label>上下文 tokens</label><input class="input mono" data-field="contextWindow" type="number" min="1000" value="${esc(model.contextWindow || "")}" /></div>
                 <div class="detail-field"><label>最大输出</label><input class="input mono" data-field="maxOutput" type="number" min="128" value="${esc(model.maxOutput || "")}" /></div>
-                <div class="detail-field"><label>能力</label><div class="toggle-line">
-                  <label class="toggle-check"><input type="checkbox" data-field="vision" ${model.vision ? "checked" : ""}/>多模态</label>
+                <div class="detail-field" style="grid-column:1 / -1"><label>能力</label><div class="toggle-line">
+                  <label class="toggle-check"><input type="checkbox" data-field="vision" ${model.vision ? "checked" : ""}/>图片</label>
+                  <label class="toggle-check"><input type="checkbox" data-field="video" ${model.video ? "checked" : ""}/>视频</label>
+                  <label class="toggle-check"><input type="checkbox" data-field="pdf" ${model.pdf ? "checked" : ""}/>文件</label>
                   <label class="toggle-check"><input type="checkbox" data-field="reasoning" ${model.reasoning ? "checked" : ""}/>推理</label>
                   <label class="toggle-check"><input type="checkbox" data-field="tools" ${model.tools ? "checked" : ""}/>工具</label>
+                  <label class="toggle-check"><input type="checkbox" data-field="structuredOutput" ${model.structuredOutput ? "checked" : ""}/>结构化</label>
+                  <label class="toggle-check"><input type="checkbox" data-field="webSearch" ${model.webSearch ? "checked" : ""}/>联网</label>
+                  <label class="toggle-check"><input type="checkbox" data-field="midConversationSystem" ${model.midConversationSystem ? "checked" : ""}/>系统消息</label>
                 </div></div>
                 <div class="detail-actions">
                   <button type="button" class="btn ghost xs" data-row-action="reset-override">恢复自动</button>
@@ -773,8 +832,13 @@ async function saveOverride(connection, model, detail, button) {
     contextWindow: readNumber("contextWindow"),
     maxOutput: readNumber("maxOutput"),
     vision: read("vision").checked,
+    video: read("video").checked,
+    pdf: read("pdf").checked,
     reasoning: read("reasoning").checked,
     tools: read("tools").checked,
+    structuredOutput: read("structuredOutput").checked,
+    webSearch: read("webSearch").checked,
+    midConversationSystem: read("midConversationSystem").checked,
   };
   const overrides = { ...(connection.overrides || {}), [model.id]: patch };
   try {
@@ -858,7 +922,15 @@ function renderTargets() {
     : `<span class="chip amber">还没有选择模型</span> 先回到第二步挑选模型。`;
   $("#targetSummary").innerHTML = summary;
   $("#reasoningModeControl").innerHTML = REASONING_MODES
-    .map((mode) => `<button type="button" class="chip filter ${state.reasoningMode === mode ? "active" : ""}" data-reasoning-mode="${mode}">${esc(REASONING_MODE_LABELS[mode])}</button>`)
+    .map((mode) => `<button type="button" class="chip filter ${state.reasoningMode === mode ? "active" : ""}" data-reasoning-mode="${mode}" title="${esc(REASONING_MODE_TITLES[mode])}">${esc(REASONING_MODE_LABELS[mode])}</button>`)
+    .join("");
+  $("#capabilityModeControls").innerHTML = CAPABILITY_KEYS
+    .map((key) => `<div class="limit-field">
+      <span>${esc(CAPABILITY_LABELS[key])}</span>
+      <div class="diff-toggle" data-capability-key="${key}">
+        ${CAPABILITY_MODES.map((mode) => `<button type="button" class="chip filter ${state.capabilityModes[key] === mode ? "active" : ""}" data-capability-mode="${mode}">${esc(CAPABILITY_MODE_LABELS[mode])}</button>`).join("")}
+      </div>
+    </div>`)
     .join("");
 
   const grid = $("#targetGrid");
@@ -1061,7 +1133,7 @@ async function createPlan(button) {
     const data = await withBusy(button, "生成中…", () =>
       api("/api/plan", {
         method: "POST",
-        body: { selections, targets, includeCosts: false, limits: state.limits, reasoningMode: state.reasoningMode },
+        body: { selections, targets, includeCosts: false, limits: state.limits, reasoningMode: state.reasoningMode, capabilityModes: state.capabilityModes },
       }),
     );
     state.plan = data.plan;
@@ -1173,7 +1245,7 @@ async function openConfigModal() {
     wide: true,
   });
   const editor = $(".config-editor", modal.bodyEl);
-  editor.value = loaded.text || JSON.stringify({ $schema: "./modelport.schema.json", version: 1, providers: [], limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true }, selection: {}, agents: {} }, null, 2);
+  editor.value = loaded.text || JSON.stringify({ $schema: "./modelport.schema.json", version: 2, providers: [], limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true }, selection: {}, agents: {} }, null, 2);
   $("[data-copy-path]", modal.footEl).addEventListener("click", async () => {
     await copyText(loaded.path);
     toast("配置路径已复制");
@@ -1624,7 +1696,21 @@ function bindEvents() {
     saveReasoningMode();
     invalidatePlan();
     renderTargets();
-    toast(`推理模式：${REASONING_MODE_LABELS[mode]}`);
+    toast(`推理能力：${REASONING_MODE_LABELS[mode]}`);
+  });
+
+  $("#capabilityModeControls").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-capability-mode]");
+    if (!button) return;
+    const key = button.closest("[data-capability-key]")?.dataset.capabilityKey;
+    const mode = button.dataset.capabilityMode;
+    if (!CAPABILITY_KEYS.includes(key) || !CAPABILITY_MODES.includes(mode)) return;
+    if (state.capabilityModes[key] === mode) return;
+    state.capabilityModes[key] = mode;
+    saveCapabilityModes();
+    invalidatePlan();
+    renderTargets();
+    toast(`${CAPABILITY_LABELS[key]}：${CAPABILITY_MODE_LABELS[mode]}`);
   });
 
   $("#targetGrid").addEventListener("change", (event) => {

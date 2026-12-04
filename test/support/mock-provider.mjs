@@ -69,6 +69,30 @@ export async function startMockProvider() {
       return;
     }
 
+    if (path === "/caps/v1/models") {
+      if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
+      return json(200, {
+        data: [
+          {
+            id: "caps-all",
+            name: "Caps All",
+            context_length: 128000,
+            max_output_tokens: 16000,
+            architecture: { input_modalities: ["text", "image", "video", "file"], output_modalities: ["text"] },
+            supported_parameters: ["tools", "reasoning", "reasoning_effort", "structured_outputs", "web_search_options"],
+            reasoning_efforts: ["low", "high"],
+          },
+          {
+            id: "caps-text",
+            name: "Caps Text",
+            context_length: 64000,
+            architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+            supported_parameters: [],
+          },
+        ],
+      });
+    }
+
     if (path === "/v1/chat/completions") {
       if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
       const model = body?.model || "";

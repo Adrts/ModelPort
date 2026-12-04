@@ -11,6 +11,7 @@ import path from "node:path";
 import { adapters, getAdapter } from "./adapters/index.mjs";
 import { PROTOCOLS, envVarName } from "./adapters/shared.mjs";
 import { applyOverrides } from "./enrich.mjs";
+import { applyCapabilityModes, normalizeCapabilityModes } from "./capability-modes.mjs";
 import { applyReasoningMode, normalizeReasoningMode } from "./reasoning-mode.mjs";
 import { normalizeLimits } from "./modelport-config.mjs";
 import { configPaths, isPathInside, validateConfigPath } from "./paths.mjs";
@@ -120,11 +121,16 @@ export class Planner {
     return targetSummaries({ home: this.home, env: this.env, configPaths: this.paths });
   }
 
-  #entryFor(connection, modelIds, reasoningMode = "follow") {
+  #entryFor(connection, modelIds, reasoningMode = "follow", capabilityModes = {}) {
     const wanted = new Set(modelIds);
     const models = (connection.models || [])
       .filter((m) => wanted.has(m.id))
-      .map((model) => applyReasoningMode(applyOverrides(model, connection.overrides?.[model.id]), reasoningMode));
+      .map((model) =>
+        applyReasoningMode(
+          applyCapabilityModes(applyOverrides(model, connection.overrides?.[model.id]), capabilityModes),
+          reasoningMode,
+        ),
+      );
     if (!models.length) return null;
     const providerId = connection.providerId;
     return {
@@ -138,6 +144,7 @@ export class Planner {
 
   validateSelections(body) {
     const reasoningMode = normalizeReasoningMode(body.reasoningMode);
+    const capabilityModes = normalizeCapabilityModes(body.capabilityModes);
     const selections = Array.isArray(body.selections) ? body.selections : [];
     if (!selections.length) throw new UserError("请先选择至少一个提供商和模型。", { code: "no_selection" });
     const entries = [];
@@ -149,7 +156,7 @@ export class Planner {
       }
       const ids = Array.isArray(selection.modelIds) ? [...new Set(selection.modelIds)] : [];
       if (!ids.length) continue;
-      const entry = this.#entryFor(connection, ids, reasoningMode);
+      const entry = this.#entryFor(connection, ids, reasoningMode, capabilityModes);
       if (!entry) throw new UserError(`模型不属于提供商「${connection.label}」。`, { code: "unknown_model" });
       if (entry.models.some((m) => m.type !== "chat")) {
         throw new UserError("只能把对话模型写入智能体配置。", { code: "non_chat_model" });

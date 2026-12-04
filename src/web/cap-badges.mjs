@@ -29,6 +29,16 @@ export function capabilityBadges(model) {
       title: visionTitles[visionState],
     },
     {
+      label: "视频",
+      cls: model.video === true ? "on" : "none",
+      title: boolTitle(model.video, "视频输入"),
+    },
+    {
+      label: "文件",
+      cls: model.pdf === true ? "on" : "none",
+      title: boolTitle(model.pdf, "文件输入"),
+    },
+    {
       label: "推理",
       cls: model.reasoning === true ? "reason" : "none",
       title: boolTitle(model.reasoning, "推理"),
@@ -37,6 +47,16 @@ export function capabilityBadges(model) {
       label: "工具",
       cls: model.tools === true ? "on" : "none",
       title: boolTitle(model.tools, "工具"),
+    },
+    {
+      label: "结构化",
+      cls: model.structuredOutput === true ? "on" : "none",
+      title: boolTitle(model.structuredOutput, "结构化输出"),
+    },
+    {
+      label: "联网",
+      cls: model.webSearch === true ? "on" : "none",
+      title: boolTitle(model.webSearch, "原生联网"),
     },
   ];
 }
