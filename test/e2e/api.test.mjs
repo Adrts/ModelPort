@@ -431,7 +431,22 @@ test("writes and merges ZCode provider_config.json without touching other rules"
           },
         ],
       },
-      modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },
+      modelConfigRules: {
+        providerModelRules: [
+          {
+            modelId: "mock-vision-1",
+            config: {
+              properties: {
+                contextWindow: 200000,
+                inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+              },
+              optionSpecs: { maxOutputTokens: { max: 32000 } },
+            },
+            providerId: "mock-provider",
+          },
+        ],
+        manualProviderModelRules: [],
+      },
     },
   });
 
@@ -500,7 +515,11 @@ test("writes and merges ZCode provider_config.json without touching other rules"
     },
   });
   assert.deepEqual(mockRule, ruleOf(fresh, "mock-provider"));
-  assert.deepEqual(mergedDoc.config.modelConfigRules, existing.config.modelConfigRules);
+  assert.deepEqual(mergedDoc.config.modelConfigRules.providerModelRules, [
+    existing.config.modelConfigRules.providerModelRules[0],
+    fresh.config.modelConfigRules.providerModelRules[0],
+  ]);
+  assert.deepEqual(mergedDoc.config.modelConfigRules.manualProviderModelRules, []);
   assert.deepEqual(mergedDoc.config.defaultModelSelection, existing.config.defaultModelSelection);
 
   // 用户在 ZCode 里加过的请求头、停用与隐藏状态都要保留，并把可能导致“看不到模型”的状态提醒出来。
@@ -508,6 +527,10 @@ test("writes and merges ZCode provider_config.json without touching other rules"
   Object.assign(ruleOf(tuned, "mock-provider").config.api, { headers: { "x-custom": "kept" } });
   Object.assign(ruleOf(tuned, "mock-provider"), { enabled: false });
   ruleOf(tuned, "mock-provider").config.visibility = "hidden";
+  // 模型规则里由用户在 ZCode 设置的其他 Smart 配置字段必须保留。
+  const tunedModelRule = tuned.config.modelConfigRules.providerModelRules.find((r) => r.providerId === "mock-provider");
+  tunedModelRule.config.properties.inputFormat = { supportsImage: true };
+  tunedModelRule.config.optionSpecs.reasoningLevel = { values: ["off", "high"], map: "{}" };
   await writeFile(file, JSON.stringify(tuned, null, 2), "utf8");
   const retuned = await plan({ selections, targets: zcodeOnly("literal") });
   assert.equal(retuned.status, 200, JSON.stringify(retuned.payload));
@@ -515,6 +538,16 @@ test("writes and merges ZCode provider_config.json without touching other rules"
   assert.deepEqual(retunedRule.config.api.headers, { "x-custom": "kept" });
   assert.equal(retunedRule.enabled, false);
   assert.equal(retunedRule.config.visibility, "hidden");
+  const retunedDoc = unmask(zcodeFile(retuned.payload).contentMasked);
+  const retunedModelRule = retunedDoc.config.modelConfigRules.providerModelRules.find((r) => r.providerId === "mock-provider");
+  assert.deepEqual(retunedModelRule.config.properties, {
+    contextWindow: 200000,
+    inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+  });
+  assert.deepEqual(retunedModelRule.config.optionSpecs, {
+    reasoningLevel: { values: ["off", "high"], map: "{}" },
+    maxOutputTokens: { max: 32000 },
+  });
   const retunedTarget = retuned.payload.plan.targets.find((t) => t.id === "zcode");
   assert.ok(retunedTarget.warnings.some((w) => w.includes("enabled: false")), JSON.stringify(retunedTarget.warnings));
   assert.ok(retunedTarget.warnings.some((w) => w.includes("visibility: hidden")), JSON.stringify(retunedTarget.warnings));
@@ -533,6 +566,189 @@ test("writes and merges ZCode provider_config.json without touching other rules"
   await writeFile(file, `${JSON.stringify(mergedDoc, null, 2)}\n`, "utf8");
   const replan = await plan({ selections, targets: zcodeOnly("literal") });
   assert.equal(zcodeFile(replan.payload).status, "unchanged");
+
+  // 手动配置（Smart 关闭）优先：同一模型不能同时出现在两个规则列表。
+  const manual = structuredClone(mergedDoc);
+  manual.config.modelConfigRules.manualProviderModelRules.push({
+    providerId: "mock-provider",
+    modelId: "mock-vision-1",
+    config: {
+      properties: {
+        contextWindow: 123456,
+        supportsJsonSchemaOutput: false,
+        supportsNativeWebSearch: false,
+        inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+      },
+      optionSpecs: {
+        reasoningLevel: { values: ["off", "high"], map: "{}" },
+        maxOutputTokens: { max: 12345 },
+      },
+    },
+  });
+  await writeFile(file, JSON.stringify(manual, null, 2), "utf8");
+  const manualPlan = await plan({ selections, targets: zcodeOnly("literal") });
+  assert.equal(manualPlan.status, 200, JSON.stringify(manualPlan.payload));
+  const manualDoc = unmask(zcodeFile(manualPlan.payload).contentMasked);
+  assert.equal(
+    manualDoc.config.modelConfigRules.providerModelRules.some((r) => r.providerId === "mock-provider"),
+    false,
+  );
+  assert.deepEqual(
+    manualDoc.config.modelConfigRules.manualProviderModelRules,
+    manual.config.modelConfigRules.manualProviderModelRules,
+  );
+  assert.ok(
+    manualPlan.payload.plan.targets
+      .find((t) => t.id === "zcode")
+      .warnings.some((w) => w.includes("manualProviderModelRules")),
+    JSON.stringify(manualPlan.payload.plan.targets),
+  );
+});
+
+test("ZCode clears a stale output cap when none is configured", async () => {
+  const connection = await createConnection({
+    label: "Mock ZCode No Output",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_ZCODE_NO_OUTPUT_API_KEY",
+  });
+  await discover(connection);
+  const overrides = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: {
+      overrides: {
+        "mock-text-1": { maxOutput: null },
+        "mock-vision-1": { maxOutput: null },
+        "flat-a": { contextWindow: null, maxOutput: null },
+      },
+    },
+  });
+  assert.equal(overrides.status, 200, JSON.stringify(overrides.payload));
+
+  const file = path.join(home, ".zcode", "v2", "provider_config.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  const keepReasoning = { values: ["off", "high"], map: "{}" };
+  await writeFile(
+    file,
+    JSON.stringify({
+      schemaVersion: 1,
+      config: {
+        modelConfigRules: {
+          providerModelRules: [
+            {
+              providerId: connection.providerId,
+              modelId: "mock-text-1",
+              config: {
+                properties: { contextWindow: 999999 },
+                optionSpecs: { reasoningLevel: keepReasoning, maxOutputTokens: { max: 100004 } },
+              },
+            },
+            {
+              providerId: connection.providerId,
+              modelId: "mock-vision-1",
+              config: {
+                properties: { contextWindow: 999999 },
+                optionSpecs: { maxOutputTokens: { max: 100004 } },
+              },
+            },
+            {
+              providerId: connection.providerId,
+              modelId: "flat-a",
+              config: { optionSpecs: { maxOutputTokens: { max: 100004 } } },
+            },
+          ],
+          manualProviderModelRules: [],
+        },
+      },
+    }, null, 2),
+    "utf8",
+  );
+
+  const result = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["mock-text-1", "mock-vision-1", "flat-a"] }],
+    limits: { maxOutput: 0 },
+    targets: [{ id: "zcode", enabled: true, options: { keyMode: "none" } }],
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.payload));
+  const doc = JSON.parse(result.payload.plan.files.find((f) => f.targetId === "zcode").contentMasked);
+  const rules = doc.config.modelConfigRules.providerModelRules;
+  const byModel = (id) => rules.find((r) => r.modelId === id);
+
+  // 上下文仍按提供商原值覆盖，旧的输出上限被清掉，其他 Smart 字段保留。
+  const textRule = byModel("mock-text-1");
+  assert.equal(textRule.config.properties.contextWindow, 128000);
+  assert.deepEqual(textRule.config.optionSpecs, { reasoningLevel: keepReasoning });
+
+  // 没有其他 optionSpecs 字段时整个 optionSpecs 被移除。
+  const visionRule = byModel("mock-vision-1");
+  assert.equal(visionRule.config.properties.contextWindow, 200000);
+  assert.equal("optionSpecs" in visionRule.config, false);
+
+  // 上下文和输出都没有时，整条模型规则被移除，交给 ZCode 推荐值。
+  assert.equal(byModel("flat-a"), undefined);
+});
+
+test("ZCode exports provider-declared input types, capabilities and reasoning levels", async () => {
+  const connection = await createConnection({
+    label: "Mock Caps",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/caps/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_CAPS_API_KEY",
+  });
+  const discovered = await discover(connection);
+  assert.equal(discovered.count, 2);
+  const all = discovered.connection.models.find((m) => m.id === "caps-all");
+  assert.equal(all.vision, true);
+  assert.equal(all.video, true);
+  assert.equal(all.pdf, true);
+  assert.deepEqual(all.modalities.input, ["text", "image", "video", "file"]);
+  assert.equal(all.structuredOutput, true);
+  assert.equal(all.webSearch, true);
+  assert.deepEqual(all.reasoningEfforts, ["low", "high"]);
+
+  const result = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["caps-all", "caps-text"] }],
+    limits: { maxOutput: 0 },
+    targets: [{ id: "zcode", enabled: true, options: { keyMode: "none" } }],
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.payload));
+  const doc = JSON.parse(result.payload.plan.files.find((f) => f.targetId === "zcode").contentMasked);
+  const rules = doc.config.modelConfigRules.providerModelRules;
+  const byModel = (id) => rules.find((r) => r.modelId === id);
+
+  const allRule = byModel("caps-all");
+  assert.deepEqual(allRule.config.properties, {
+    contextWindow: 128000,
+    inputFormat: { supportsImage: true, supportsVideo: true, supportsPdf: true },
+    supportsJsonSchemaOutput: true,
+    supportsNativeWebSearch: true,
+  });
+  assert.deepEqual(allRule.config.optionSpecs, {
+    maxOutputTokens: { max: 16000 },
+    reasoningLevel: { values: ["low", "high"], map: '{"reasoning_effort": reasoningLevel}' },
+  });
+
+  // 提供商明确给出纯文本模态时，图片/视频/PDF 都写 false。
+  const textRule = byModel("caps-text");
+  assert.deepEqual(textRule.config.properties, {
+    contextWindow: 64000,
+    inputFormat: { supportsImage: false, supportsVideo: false, supportsPdf: false },
+  });
+  assert.equal("optionSpecs" in textRule.config, false);
+
+  // 新能力字段必须写入内部配置，重启后还能重新读取。
+  const saved = JSON.parse(await readFile(path.join(dataDir, "modelport.json"), "utf8"));
+  const savedModel = saved.providers
+    .find((p) => p.id === connection.providerId)
+    .models.find((m) => m.id === "caps-all");
+  assert.equal(savedModel.capabilities.structuredOutput, true);
+  assert.equal(savedModel.capabilities.webSearch, true);
+  assert.equal(savedModel.capabilities.video, true);
+  assert.equal(savedModel.capabilities.pdf, true);
+  assert.deepEqual(savedModel.modalities.input, ["text", "image", "video", "file"]);
+  assert.deepEqual(savedModel.reasoningEfforts, ["low", "high"]);
 });
 
 test("refuses to rewrite a ZCode config with an unsupported schemaVersion", async () => {
@@ -1104,7 +1320,7 @@ test("maintains a human-readable internal config and reloads edits", async () =>
   const configFile = path.join(dataDir, "modelport.json");
   let config = JSON.parse(await readFile(configFile, "utf8"));
   assert.equal(config.$schema, "./modelport.schema.json");
-  assert.equal(config.version, 1);
+  assert.equal(config.version, 2);
   assert.ok(config.providers.some((p) => p.id === "mock-provider"));
   assert.ok(!JSON.stringify(config).includes("test-key"));
   assert.ok(config.providers.find((p) => p.id === "mock-provider").models.some((m) => m.id === "mock-vision-1"));
@@ -1176,6 +1392,79 @@ test("reasoningMode overrides provider declaration for OpenCode and Pi", async (
   const state = await request("/api/state");
   const stored = state.payload.connections.find((c) => c.id === connection.id).models.find((m) => m.id === "flat-a");
   assert.equal(stored.reasoning, null);
+});
+
+test("capability modes adjust exported capabilities without touching stored metadata", async () => {
+  const connection = globalThis.openaiConnection;
+  const targets = [
+    { id: "opencode", enabled: true, options: { keyMode: "none" } },
+    { id: "pi", enabled: true, options: { keyMode: "none" } },
+    { id: "zcode", enabled: true, options: { keyMode: "none" } },
+  ];
+  const result = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["mock-vision-1"] }],
+    targets,
+    capabilityModes: {
+      vision: "off",
+      structuredOutput: "on",
+      webSearch: "on",
+      midConversationSystem: "on",
+      tools: "off",
+    },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.payload));
+  const files = result.payload.plan.files;
+  const oc = JSON.parse(files.find((f) => f.targetId === "opencode").contentMasked);
+  const ocModel = oc.providers["mock-provider"].models["mock-vision-1"];
+  assert.deepEqual(ocModel.capabilities.input, ["text"]);
+  assert.equal(ocModel.capabilities.tools, false);
+  const pi = JSON.parse(files.find((f) => f.targetId === "pi").contentMasked);
+  assert.deepEqual(
+    pi.providers["mock-provider"].models.find((m) => m.id === "mock-vision-1").input,
+    ["text"],
+  );
+  const zcode = JSON.parse(files.find((f) => f.targetId === "zcode").contentMasked);
+  const rule = zcode.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "mock-vision-1");
+  assert.equal(rule.config.properties.inputFormat.supportsImage, false);
+  assert.equal(rule.config.properties.supportsJsonSchemaOutput, true);
+  assert.equal(rule.config.properties.supportsNativeWebSearch, true);
+  assert.equal(rule.config.properties.supportsMidConversationSystem, true);
+
+  // 全开时生成的 properties 与 ZCode 官方模型配置结构一致。
+  const beforeState = await request("/api/state");
+  const currentModel = beforeState.payload.connections
+    .find((c) => c.id === connection.id)
+    .models.find((m) => m.id === "mock-vision-1");
+  const allOn = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["mock-vision-1"] }],
+    targets: [{ id: "zcode", enabled: true, options: { keyMode: "none" } }],
+    capabilityModes: {
+      vision: "on",
+      video: "on",
+      pdf: "on",
+      structuredOutput: "on",
+      webSearch: "on",
+      midConversationSystem: "on",
+    },
+  });
+  assert.equal(allOn.status, 200, JSON.stringify(allOn.payload));
+  const allOnDoc = JSON.parse(allOn.payload.plan.files.find((f) => f.targetId === "zcode").contentMasked);
+  const allOnRule = allOnDoc.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "mock-vision-1");
+  assert.deepEqual(allOnRule.config.properties, {
+    contextWindow: currentModel.contextWindow,
+    inputFormat: { supportsImage: true, supportsVideo: true, supportsPdf: true },
+    supportsJsonSchemaOutput: true,
+    supportsNativeWebSearch: true,
+    supportsMidConversationSystem: true,
+  });
+
+  // 全局调整只作用于导出副本，不改存储的模型元数据。
+  const state = await request("/api/state");
+  const stored = state.payload.connections
+    .find((c) => c.id === connection.id)
+    .models.find((m) => m.id === "mock-vision-1");
+  assert.equal(stored.vision, true);
+  assert.equal(stored.structuredOutput, null);
 });
 
 test("DSH always disables reasoning regardless of reasoningMode", async () => {

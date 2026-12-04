@@ -14,7 +14,8 @@ import { prettyModelName } from "../../src/core/heuristics.mjs";
 import { protocolFromPackage } from "../../src/core/importers.mjs";
 import { capabilityBadges } from "../../src/web/cap-badges.mjs";
 import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
-import { normalizeLimits } from "../../src/core/modelport-config.mjs";
+import { applyCapabilityModes, normalizeCapabilityModes } from "../../src/core/capability-modes.mjs";
+import { normalizeLimits, stateFromConfig } from "../../src/core/modelport-config.mjs";
 
 test("resolveModelLimits writes context when output is missing", () => {
   const applied = resolveModelLimits({ contextWindow: 128000, maxOutput: null }, {});
@@ -91,6 +92,52 @@ test("normalizeLimits clamps the output cap to the token ceiling", () => {
   assert.equal(normalizeLimits({ maxOutput: 1e15 }).maxOutput, 20_000_000);
   assert.equal(normalizeLimits({ maxOutput: 0 }).maxOutput, 0);
   assert.equal(normalizeLimits({ maxOutput: -5 }).maxOutput, 0);
+});
+
+test("stateFromConfig restores input modalities and model capabilities", () => {
+  const state = stateFromConfig({
+    $schema: "./modelport.schema.json",
+    version: 2,
+    providers: [
+      {
+        id: "p1",
+        name: "P1",
+        protocol: "openai-chat",
+        baseUrl: "https://p1.example/v1",
+        models: [
+          {
+            id: "m1",
+            name: "M1",
+            contextWindow: 128000,
+            maxOutput: 16000,
+            capabilities: {
+              vision: true,
+              reasoning: true,
+              tools: true,
+              structuredOutput: true,
+              webSearch: true,
+              midConversationSystem: true,
+            },
+            modalities: { input: ["text", "image", "video", "file"], output: ["text"] },
+            reasoningEfforts: ["low", "high"],
+            nativeVision: true,
+            provenance: { contextWindow: "provider", capabilities: { vision: "manual" } },
+          },
+        ],
+      },
+    ],
+    limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
+  });
+  const model = state.connections[0].models[0];
+  assert.equal(model.structuredOutput, true);
+  assert.equal(model.webSearch, true);
+  assert.equal(model.midConversationSystem, true);
+  assert.deepEqual(model.modalities, { input: ["text", "image", "video", "file"], output: ["text"] });
+  assert.deepEqual(model.reasoningEfforts, ["low", "high"]);
+  assert.equal(model.sources.structuredOutput, "provider");
+  assert.equal(model.sources.vision, "manual");
+  assert.equal(model.confidence.webSearch, "high");
+  assert.equal(model.hasOverrides, true);
 });
 
 test("updateDshProviders replaces providers with exactly the selected set", () => {
@@ -237,17 +284,42 @@ test("prettyModelName", () => {
 
 test("capability badges keep identical labels across all capability states", () => {
   const labels = (model) => capabilityBadges(model).map((badge) => badge.label);
-  assert.deepEqual(labels({ vision: true, reasoning: true, tools: true }), ["多模态", "推理", "工具"]);
-  assert.deepEqual(labels({ vision: false, reasoning: false, tools: false }), ["多模态", "推理", "工具"]);
-  assert.deepEqual(labels({ vision: null, reasoning: null, tools: undefined }), ["多模态", "推理", "工具"]);
-  assert.deepEqual(labels({ vision: true, nativeVision: true, sources: { vision: "manual" } }), ["多模态", "推理", "工具"]);
+  const expected = ["多模态", "视频", "文件", "推理", "工具", "结构化", "联网"];
+  assert.deepEqual(labels({ vision: true, reasoning: true, tools: true }), expected);
+  assert.deepEqual(labels({ vision: false, reasoning: false, tools: false }), expected);
+  assert.deepEqual(labels({ vision: null, reasoning: null, tools: undefined }), expected);
+  assert.deepEqual(labels({ vision: true, nativeVision: true, sources: { vision: "manual" } }), expected);
 });
 
 test("capability badges highlight only active capabilities", () => {
   const classes = (model) => capabilityBadges(model).map((badge) => badge.cls);
-  assert.deepEqual(classes({ vision: true, reasoning: true, tools: true, nativeVision: true }), ["on", "reason", "on"]);
-  assert.deepEqual(classes({ vision: null, reasoning: false, tools: null }), ["none", "none", "none"]);
-  assert.deepEqual(classes({ vision: true, nativeVision: false, sources: { vision: "manual" } }), ["forced", "none", "none"]);
+  assert.deepEqual(classes({ vision: true, reasoning: true, tools: true, nativeVision: true }), [
+    "on",
+    "none",
+    "none",
+    "reason",
+    "on",
+    "none",
+    "none",
+  ]);
+  assert.deepEqual(classes({ vision: null, reasoning: false, tools: null }), [
+    "none",
+    "none",
+    "none",
+    "none",
+    "none",
+    "none",
+    "none",
+  ]);
+  assert.deepEqual(classes({ vision: true, nativeVision: false, sources: { vision: "manual" } }), [
+    "forced",
+    "none",
+    "none",
+    "none",
+    "none",
+    "none",
+    "none",
+  ]);
 });
 
 test("normalizeReasoningMode falls back to follow for invalid values", () => {
@@ -272,4 +344,34 @@ test("applyReasoningMode overrides reasoning on a copy and clears efforts when o
   assert.deepEqual(model.reasoningEfforts, ["low"]);
 
   assert.equal(applyReasoningMode(model, "follow"), model);
+});
+
+test("capability modes only override explicit on/off choices", () => {
+  const model = {
+    vision: true,
+    video: null,
+    pdf: false,
+    tools: true,
+    structuredOutput: null,
+    webSearch: false,
+    midConversationSystem: null,
+  };
+  const modes = normalizeCapabilityModes({
+    vision: "off",
+    video: "on",
+    tools: "bogus",
+    structuredOutput: "on",
+    midConversationSystem: "on",
+  });
+  assert.equal(modes.tools, "follow");
+  const next = applyCapabilityModes(model, modes);
+  assert.equal(next.vision, false);
+  assert.equal(next.video, true);
+  assert.equal(next.pdf, false);
+  assert.equal(next.tools, true);
+  assert.equal(next.structuredOutput, true);
+  assert.equal(next.webSearch, false);
+  assert.equal(next.midConversationSystem, true);
+  assert.notEqual(next, model);
+  assert.equal(model.vision, true);
 });

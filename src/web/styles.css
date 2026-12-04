@@ -1697,14 +1697,19 @@ textarea:disabled {
 
 .limits-grid {
   display: grid;
-  grid-template-columns: 0.9fr 1.2fr 1fr;
-  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 12px;
+}
+
+.capability-slots {
+  display: contents;
 }
 
 .limit-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .limit-field > span {
@@ -1716,22 +1721,49 @@ textarea:disabled {
 
 .limit-field .input,
 .limit-field .select {
-  height: 34px;
-  font-size: 11px;
-  border-radius: 8px;
+  width: 100%;
+  height: 28px;
+  font-size: 10.5px;
+  border-radius: 7px;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.limit-field .input::-webkit-outer-spin-button,
+.limit-field .input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .limit-field .diff-toggle {
-  align-self: flex-start;
-  height: 34px;
+  width: 100%;
+  height: 28px;
   align-items: center;
   margin-left: 0;
 }
 
-.limit-field small {
+.limit-field .diff-toggle .chip {
+  flex: 1;
+  justify-content: center;
+}
+
+.limits-note {
+  margin: 14px 0 0;
   color: var(--faint);
   font-size: 9.5px;
   line-height: 1.45;
+}
+
+@media (max-width: 980px) {
+  .limits-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .limits-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .target-grid {
