@@ -1,14 +1,69 @@
+/*
+ * DeepSeek Harness 适配器：写入 ~/.dsh/profiles/<profile>/cordis.patch.yml
+ * 中 @deepseek-ai/dsh-llm-pi-ai 条目的 providers，保留其他插件、注释和字段。
+ *
+ * 生成结果示例（两个提供商，每个两个模型，列出全部可输出字段）：
+ *
+ * - id: llm-pi-ai
+ *   name: "@deepseek-ai/dsh-llm-pi-ai"
+ *   config:
+ *     providers:
+ *       gateway-chat:
+ *         displayName: Gateway Chat
+ *         api: openai-completions
+ *         baseURL: https://gateway.example/v1
+ *         apiKeyEnv: GATEWAY_CHAT_API_KEY
+ *         headers:
+ *           X-Team: infra
+ *         models:
+ *           - id: gpt-4o
+ *             name: GPT-4o
+ *             contextWindow: 128000
+ *             maxTokens: 16384
+ *             input:
+ *               - text
+ *               - image
+ *             reasoningEfforts: false
+ *           - id: gpt-4o-mini
+ *             name: GPT-4o mini
+ *             contextWindow: 128000
+ *             maxTokens: 16384
+ *             reasoningEfforts: false
+ *       gateway-anthropic:
+ *         displayName: Gateway Anthropic
+ *         api: anthropic-messages
+ *         baseURL: https://anthropic.example
+ *         apiKeyEnv: GATEWAY_ANTHROPIC_API_KEY
+ *         models:
+ *           - id: claude-sonnet-4-5
+ *             name: Claude Sonnet 4.5
+ *             contextWindow: 200000
+ *             maxTokens: 64000
+ *             input:
+ *               - text
+ *               - image
+ *             reasoningEfforts: false
+ *           - id: claude-haiku-4-5
+ *             name: Claude Haiku 4.5
+ *             contextWindow: 200000
+ *             maxTokens: 8192
+ *             reasoningEfforts: false
+ *
+ * 字段与可选值：
+ * - api：openai-completions、openai-responses、anthropic-messages 三选一。
+ * - apiKeyEnv：环境变量名；选用“不写密钥”时整个字段省略。
+ * - headers：仅在连接带请求头时出现。
+ * - contextWindow / maxTokens：可选，必须是正整数；省略时由 DSH 回退到路由的
+ *   defaultContextWindow（1,000,000）和 defaultMaxTokens（128,000）。
+ * - input：可选，只接受 text / image；省略时回退到 [text]。
+ * - reasoningEfforts：ModelPort 固定写 false（非推理模型）；该字段也接受
+ *   等级映射，例如 { off: null, low: low, high: high }。
+ */
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { updateDshProviders } from "../yaml-edit.mjs";
-import { resolveModelLimits, targetBaseUrl } from "./shared.mjs";
+import { PROTOCOLS, resolveModelLimits, targetBaseUrl } from "./shared.mjs";
 import { targetMetadata } from "../targets.mjs";
-
-const API_BY_PROTOCOL = {
-  "openai-chat": "openai-completions",
-  "openai-responses": "openai-responses",
-  anthropic: "anthropic-messages",
-};
 
 function profileRoot(ctx) {
   const home = ctx.home || process.env.USERPROFILE || process.env.HOME || ".";
@@ -68,7 +123,7 @@ export const dshAdapter = {
     let cappedCount = 0;
 
     for (const entry of ctx.entries) {
-      const api = API_BY_PROTOCOL[entry.connection.protocol];
+      const api = PROTOCOLS[entry.connection.protocol]?.piApi;
       if (!api) {
         warnings.add(`DSH 不支持 ${entry.connection.protocol} 协议，已跳过 ${entry.connection.label}。`);
         continue;

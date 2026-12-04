@@ -1,3 +1,75 @@
+/*
+ * MiMo Code 适配器：写入 ~/.config/mimocode/mimocode.json(c) 的 provider。
+ * 沿用 OpenCode V1 的提供商结构，只替换选中的提供商及其模型。
+ *
+ * 生成结果示例（两个提供商，每个两个模型，列出全部可输出字段）：
+ *
+ * {
+ *   "$schema": "https://mimo.xiaomi.com/mimocode/config.json",
+ *   "provider": {
+ *     "gateway-chat": {
+ *       "name": "Gateway Chat",
+ *       "npm": "@ai-sdk/openai-compatible",
+ *       "options": {
+ *         "baseURL": "https://gateway.example/v1",
+ *         "apiKey": "sk-literal-key",
+ *         "headers": { "X-Team": "infra" }
+ *       },
+ *       "models": {
+ *         "gpt-4o": {
+ *           "name": "GPT-4o",
+ *           "limit": { "context": 128000, "output": 16384 },
+ *           "tool_call": true,
+ *           "attachment": true,
+ *           "reasoning": true,
+ *           "cost": { "input": 2.5, "output": 10, "cache_read": 1.25, "cache_write": 1.25 }
+ *         },
+ *         "gpt-4o-mini": {
+ *           "name": "GPT-4o mini",
+ *           "limit": { "context": 128000, "output": 16384 },
+ *           "tool_call": true,
+ *           "attachment": false,
+ *           "reasoning": false
+ *         }
+ *       }
+ *     },
+ *     "gateway-anthropic": {
+ *       "name": "Gateway Anthropic",
+ *       "npm": "@ai-sdk/anthropic",
+ *       "options": {
+ *         "baseURL": "https://anthropic.example/v1",
+ *         "apiKey": "{env:GATEWAY_ANTHROPIC_API_KEY}"
+ *       },
+ *       "models": {
+ *         "claude-sonnet-4-5": {
+ *           "name": "Claude Sonnet 4.5",
+ *           "limit": { "context": 200000, "output": 64000 },
+ *           "tool_call": true,
+ *           "attachment": true,
+ *           "reasoning": true
+ *         },
+ *         "claude-haiku-4-5": {
+ *           "name": "Claude Haiku 4.5",
+ *           "limit": { "context": 200000, "output": 8192 },
+ *           "tool_call": true,
+ *           "attachment": false,
+ *           "reasoning": false
+ *         }
+ *       }
+ *     }
+ *   }
+ * }
+ *
+ * 字段与可选值：
+ * - npm：@ai-sdk/openai-compatible（Chat）、@ai-sdk/openai（Responses）、
+ *   @ai-sdk/anthropic（Anthropic）。
+ * - options.apiKey：明文、{env:变量名}（环境变量引用）、省略（不写密钥）。
+ * - options.headers：仅在连接带请求头时出现。
+ * - limit.context / limit.output：仅在提供商或导出上限给出值时出现。
+ * - tool_call / attachment / reasoning：仅当提供商声明布尔值时出现，
+ *   attachment 表示图片输入。
+ * - cost：仅在“包含费用”开启且提供商返回价格时出现。
+ */
 import { targetMetadata } from "../targets.mjs";
 import { parseJsonc } from "../util.mjs";
 import {

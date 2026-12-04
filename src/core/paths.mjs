@@ -22,6 +22,11 @@ export function configPaths(home, env = process.env) {
   const dshProfiles = path.join(env.DSH_HOME?.trim() || path.join(home, ".dsh"), "profiles");
   const dshProfile = env.DSH_PROFILE?.trim() || "desktop";
   const dshProfileDir = env.DSH_PROFILE_DIR?.trim() || path.join(dshProfiles, dshProfile);
+  // ZCode 的自定义提供商写在“个人配置”里：与凭据库同目录的 provider_config.json，
+  // 默认 ~/.zcode/v2/。ZCode 自身也认 ZCODE_PERSONAL_PROVIDER_CONFIG_FILE 覆盖。
+  const zcodeConfig = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE?.trim()
+    ? path.resolve(env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE.trim())
+    : path.join(home, ".zcode", "v2", "provider_config.json");
   return {
     opencode: {
       dir: opencodeDir,
@@ -40,6 +45,11 @@ export function configPaths(home, env = process.env) {
       models: path.join(piAgentDir, "models.json"),
       settings: path.join(piAgentDir, "settings.json"),
       auth: path.join(piAgentDir, "auth.json"),
+    },
+    zcode: {
+      config: zcodeConfig,
+      // ZCode 初始化时创建的凭据库；桌面版不把 zcode 放进 PATH，靠它判断是否装过。
+      credentials: path.join(path.dirname(zcodeConfig), "credentials.json"),
     },
     dsh: {
       dir: dshProfileDir,

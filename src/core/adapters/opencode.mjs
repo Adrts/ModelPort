@@ -1,3 +1,85 @@
+/*
+ * OpenCode 适配器：写入 ~/.config/opencode/opencode.json(c) 的 providers。
+ * 只替换选中的提供商及其模型，保留文件中的其他设置和未知字段。
+ *
+ * 生成结果示例（两个提供商，每个两个模型，列出全部可输出字段）：
+ *
+ * {
+ *   "$schema": "https://opencode.ai/config.json",
+ *   "providers": {
+ *     "gateway-chat": {
+ *       "name": "Gateway Chat",
+ *       "package": "@opencode/ai/providers/openai-compatible",
+ *       "settings": {
+ *         "baseURL": "https://gateway.example/v1",
+ *         "apiKey": "sk-literal-key"
+ *       },
+ *       "headers": { "X-Team": "infra" },
+ *       "models": {
+ *         "gpt-4o": {
+ *           "modelID": "gpt-4o",
+ *           "name": "GPT-4o",
+ *           "limit": { "context": 128000, "output": 16384 },
+ *           "capabilities": {
+ *             "tools": true,
+ *             "input": ["text", "image"],
+ *             "output": ["text"],
+ *             "reasoning": { "supported": true, "effort": ["low", "medium", "high"] }
+ *           },
+ *           "cost": { "input": 2.5, "output": 10, "cache": { "read": 1.25, "write": 1.25 } }
+ *         },
+ *         "gpt-4o-mini": {
+ *           "modelID": "gpt-4o-mini",
+ *           "name": "GPT-4o mini",
+ *           "limit": { "context": 128000 },
+ *           "capabilities": { "tools": false, "output": ["text"] }
+ *         }
+ *       }
+ *     },
+ *     "gateway-anthropic": {
+ *       "name": "Gateway Anthropic",
+ *       "package": "@opencode/ai/providers/anthropic-compatible",
+ *       "settings": {
+ *         "baseURL": "https://anthropic.example",
+ *         "apiKey": "{env:GATEWAY_ANTHROPIC_API_KEY}"
+ *       },
+ *       "env": ["GATEWAY_ANTHROPIC_API_KEY"],
+ *       "models": {
+ *         "claude-sonnet-4-5": {
+ *           "modelID": "claude-sonnet-4-5",
+ *           "name": "Claude Sonnet 4.5",
+ *           "limit": { "context": 200000, "output": 64000 },
+ *           "capabilities": {
+ *             "tools": true,
+ *             "input": ["text", "image"],
+ *             "output": ["text"],
+ *             "reasoning": { "supported": true, "effort": ["low", "high"] }
+ *           }
+ *         },
+ *         "claude-haiku-4-5": {
+ *           "modelID": "claude-haiku-4-5",
+ *           "name": "Claude Haiku 4.5",
+ *           "limit": { "context": 200000, "output": 8192 },
+ *           "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }
+ *         }
+ *       }
+ *     }
+ *   }
+ * }
+ *
+ * 字段与可选值：
+ * - package：@opencode/ai/providers/openai-compatible（Chat）、
+ *   @opencode/ai/providers/openai-compatible/responses（Responses）、
+ *   @opencode/ai/providers/anthropic-compatible（Anthropic）。
+ * - settings.apiKey：明文、{env:变量名}（环境变量引用）、省略（不写密钥）。
+ * - headers / env：仅在连接带请求头或选用环境变量密钥时出现。
+ * - limit.context / limit.output：仅在提供商或导出上限给出值时出现。
+ * - capabilities.tools：仅当提供商声明布尔值时出现。
+ * - capabilities.input：["text"] 或 ["text", "image"]；省略表示未声明。
+ * - capabilities.output：固定 ["text"]。
+ * - capabilities.reasoning：仅推理模型出现；effort 为提供商返回的等级，可能省略。
+ * - cost：仅在“包含费用”开启且提供商返回价格时出现，cache 可能省略。
+ */
 import { targetMetadata } from "../targets.mjs";
 import { parseJsonc } from "../util.mjs";
 import {

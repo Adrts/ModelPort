@@ -310,8 +310,7 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
   await initializeConfig();
   const planner = new Planner({ home, env, dataDir, store, vault });
   const serialize = (connection) => serializeConnection(connection, vault, env);
-  const apiKeyFor = (connection) =>
-    vault.get(connection.id) || (connection.keyEnv ? env[connection.keyEnv] || "" : "");
+  const apiKeyFor = (connection) => vault.resolve(connection, env);
   const token = randomBytes(24).toString("hex");
   let actualPort = Number(port) || 3789;
   let importCache = null;
