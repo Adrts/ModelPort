@@ -110,6 +110,13 @@ export function enrichModel(raw) {
     confidence.webSearch = "high";
   }
 
+  let midConversationSystem = null;
+  if (typeof raw.midConversationSystem === "boolean") {
+    midConversationSystem = raw.midConversationSystem;
+    sources.midConversationSystem = "provider";
+    confidence.midConversationSystem = "high";
+  }
+
   const displayName = cleanDisplayName(raw.displayName, raw.id) || prettyModelName(raw.id);
   const displayNameSource = cleanDisplayName(raw.displayName, raw.id) ? "provider" : "derived";
 
@@ -139,6 +146,7 @@ export function enrichModel(raw) {
     pdf,
     structuredOutput,
     webSearch,
+    midConversationSystem,
     temperature: true,
     modalities: raw.modalities || null,
     cost: null,

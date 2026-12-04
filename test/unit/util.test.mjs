@@ -10,7 +10,7 @@ import {
 import { resolveModelLimits, targetBaseUrl } from "../../src/core/adapters/shared.mjs";
 import { unifiedDiff } from "../../src/core/diff.mjs";
 import { updateDshProviders, yamlScalar } from "../../src/core/yaml-edit.mjs";
-import { prettyModelName } from "../../src/core/heuristics.mjs";
+import { isChatModel, prettyModelName } from "../../src/core/heuristics.mjs";
 import { protocolFromPackage } from "../../src/core/importers.mjs";
 import { capabilityBadges } from "../../src/web/cap-badges.mjs";
 import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
@@ -280,6 +280,40 @@ test("maskSecretText hides keys in JSON and TOML", () => {
 
 test("prettyModelName", () => {
   assert.equal(prettyModelName("deepseek/deepseek-v4.1-flash-1017"), "DeepSeek V4.1 Flash 1017");
+});
+
+test("isChatModel excludes speech recognition models", () => {
+  assert.equal(isChatModel("mimo-v2.5-asr"), false);
+  assert.equal(isChatModel("sensevoice-asr"), false);
+  assert.equal(isChatModel("mimo-v2.5-tts-voiceclone"), false);
+  assert.equal(isChatModel("mimo-v2.6-flash"), true);
+  assert.equal(isChatModel("mimo-v2.6-pro"), true);
+});
+
+test("isChatModel excludes image and audio generation models", () => {
+  const nonChat = [
+    "Kwai-Kolors/Kolors",
+    "Qwen/Qwen-Image",
+    "Qwen/Qwen-Image-Edit",
+    "Tongyi-MAI/Z-Image-Turbo",
+    "OpenMOSS-Team/MOSS-Image",
+    "FunAudioLLM/CosyVoice2-0.5B",
+    "FunAudioLLM/SenseVoiceSmall",
+    "fnlp/MOSS-TTSD-v0.5",
+    "XingChenAGI/XingChenASR-V3.2",
+    "XingChenAGI/XingChenGSR-V1.0",
+    "PaddlePaddle/PaddleOCR-VL-1.5",
+    "deepseek-ai/DeepSeek-OCR",
+    "Qwen/Qwen3-Omni-30B-A3B-Captioner",
+  ];
+  for (const id of nonChat) assert.equal(isChatModel(id), false, id);
+  const chat = [
+    "Qwen/Qwen3-VL-32B-Instruct",
+    "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "mimo-v2.6-flash",
+  ];
+  for (const id of chat) assert.equal(isChatModel(id), true, id);
 });
 
 test("capability badges keep identical labels across all capability states", () => {

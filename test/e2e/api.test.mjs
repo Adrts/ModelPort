@@ -454,7 +454,7 @@ test("writes and merges ZCode provider_config.json without touching other rules"
   assert.equal(apply.status, 200, JSON.stringify(apply.payload));
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), fresh);
 
-  // ZCode 自己写出的配置里可能还有别的提供商、模型规则和默认模型：合并时原样保留。
+  // ZCode 自己写出的配置里可能还有别的提供商、模型规则和默认模型：自定义条目按本次选择替换，官方条目保留。
   const existing = {
     schemaVersion: 1,
     config: {
@@ -494,29 +494,18 @@ test("writes and merges ZCode provider_config.json without touching other rules"
   assert.equal(merged.status, 200, JSON.stringify(merged.payload));
   assert.equal(zcodeFile(merged.payload).status, "update");
   const mergedDoc = unmask(zcodeFile(merged.payload).contentMasked);
-  assert.deepEqual(mergedDoc.config.providerOrder, ["old-provider", "mock-provider"]);
+  assert.deepEqual(mergedDoc.config.providerOrder, ["mock-provider"]);
   const rules = mergedDoc.config.providerConfigRules.providerRules;
-  const [builtinRule, oldRule, mockRule] = rules;
-  // 内置模板覆盖规则与其他提供商原样保留；密钥位置是打码占位符，说明没被 ModelPort 动过。
+  const [builtinRule, mockRule] = rules;
+  // 官方内置模板覆盖规则保留；未选中的自定义提供商被移除。
   assert.deepEqual(builtinRule, {
     providerId: "builtin:zai",
     templateId: "builtin:zai",
     config: { access: { type: "api-key", apiKey: "test-key" } },
   });
-  assert.deepEqual(oldRule, {
-    providerId: "old-provider",
-    providerName: "Old Provider",
-    config: {
-      group: "standard-personal",
-      access: { type: "api-key", apiKey: "test-key" },
-      api: { type: "openai-chat-completions", baseUrl: "https://old.example/v1" },
-      personalModelIds: ["old-model"],
-      modelOrder: ["old-model"],
-    },
-  });
+  assert.equal(rules.some((rule) => rule.providerId === "old-provider"), false);
   assert.deepEqual(mockRule, ruleOf(fresh, "mock-provider"));
   assert.deepEqual(mergedDoc.config.modelConfigRules.providerModelRules, [
-    existing.config.modelConfigRules.providerModelRules[0],
     fresh.config.modelConfigRules.providerModelRules[0],
   ]);
   assert.deepEqual(mergedDoc.config.modelConfigRules.manualProviderModelRules, []);
@@ -749,6 +738,50 @@ test("ZCode exports provider-declared input types, capabilities and reasoning le
   assert.equal(savedModel.capabilities.pdf, true);
   assert.deepEqual(savedModel.modalities.input, ["text", "image", "video", "file"]);
   assert.deepEqual(savedModel.reasoningEfforts, ["low", "high"]);
+});
+
+test("parses DeepSeek-style effort levels and system prompt capabilities", async () => {
+  const connection = await createConnection({
+    label: "Mock DeepSeek",
+    protocol: "openai-responses",
+    baseUrl: `${mock.url}/deepseek/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_DEEPSEEK_API_KEY",
+  });
+  const discovered = await discover(connection);
+  assert.equal(discovered.count, 2);
+  const flash = discovered.connection.models.find((m) => m.id === "ds-flash");
+  assert.equal(flash.contextWindow, 1048576);
+  assert.equal(flash.maxOutput, 393216);
+  assert.equal(flash.vision, true);
+  assert.equal(flash.video, false);
+  assert.equal(flash.pdf, false);
+  assert.equal(flash.reasoning, true);
+  assert.deepEqual(flash.reasoningEfforts, ["low", "high", "max"]);
+  assert.equal(flash.midConversationSystem, true);
+  const pro = discovered.connection.models.find((m) => m.id === "ds-pro");
+  assert.equal(pro.vision, false);
+  assert.equal(pro.reasoning, true);
+  assert.equal(pro.midConversationSystem, false);
+  assert.deepEqual(pro.reasoningEfforts, ["low", "high", "max"]);
+
+  const result = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["ds-flash", "ds-pro"] }],
+    limits: { maxOutput: 0 },
+    targets: [{ id: "zcode", enabled: true, options: { keyMode: "none" } }],
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.payload));
+  const doc = JSON.parse(result.payload.plan.files.find((f) => f.targetId === "zcode").contentMasked);
+  const rule = doc.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "ds-flash");
+  assert.deepEqual(rule.config.properties, {
+    contextWindow: 1048576,
+    inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+    supportsMidConversationSystem: true,
+  });
+  assert.deepEqual(rule.config.optionSpecs, {
+    maxOutputTokens: { max: 393216 },
+    reasoningLevel: { values: ["low", "high", "max"], map: '{"reasoning": {"effort": reasoningLevel}}' },
+  });
 });
 
 test("refuses to rewrite a ZCode config with an unsupported schemaVersion", async () => {
