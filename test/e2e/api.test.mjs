@@ -50,7 +50,6 @@ before(async () => {
   await mkdir(dataDir, { recursive: true });
   process.env.AMC_HOME = home;
   process.env.AMC_DATA_DIR = dataDir;
-  process.env.AMC_OFFLINE = "1";
   process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
   const { startServer } = await import("../../src/server/app.mjs");
   app = await startServer({ port: 39000 + Math.floor(Math.random() * 1500), open: false });
@@ -63,17 +62,22 @@ after(async () => {
   await rm(tempRoot, { recursive: true, force: true });
 });
 
-test("bootstrap exposes three targets and provider-only metadata", async () => {
+test("bootstrap exposes four targets and provider-only metadata", async () => {
   const { status, payload } = await request("/api/state");
   assert.equal(status, 200);
   assert.equal(payload.app.name, "ModelPort");
-  assert.equal(payload.targets.length, 3);
-  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "opencode", "pi"]);
+  assert.equal(payload.targets.length, 4);
+  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "opencode", "pi"]);
   const dsh = payload.targets.find((t) => t.id === "dsh");
   assert.deepEqual(dsh.defaults, { enabled: true, keyMode: "env", configPath: "" });
   assert.deepEqual(dsh.keyModes, ["env", "none"]);
   assert.equal(dsh.mark, "DSH");
   assert.ok(dsh.hint.includes("apiKeyEnv"));
+  const mimo = payload.targets.find((t) => t.id === "mimo");
+  assert.deepEqual(mimo.defaults, { enabled: true, keyMode: "literal", configPath: "" });
+  assert.equal(mimo.mark, "MiMo");
+  assert.ok(mimo.compatibleProtocols.includes("anthropic"));
+  assert.ok(mimo.path.includes("mimocode") && /mimocode\.jsonc?$/.test(mimo.path));
   assert.deepEqual(payload.protocols.map((p) => p.id), ["openai-chat", "openai-responses", "anthropic"]);
   assert.ok(payload.protocols.every((p) => p.short && p.hint));
   assert.equal(payload.catalog, undefined);
@@ -122,6 +126,32 @@ test("discovers OpenAI-compatible models and keeps provider values as-is", async
   assert.equal(embedding.type, "other");
 
   globalThis.openaiConnection = connection;
+});
+
+test("rejects providers that return an excessive number of models", async () => {
+  const connection = await createConnection({
+    label: "Many Models",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/many/v1`,
+    apiKey: "test-key",
+  });
+  const { status, payload } = await request(`/api/connections/${connection.id}/discover`, { method: "POST", body: {} });
+  assert.equal(status, 502, JSON.stringify(payload));
+  assert.match(payload.error.message, /5000/);
+});
+
+test("discovery survives non-finite and out-of-range created timestamps", async () => {
+  const connection = await createConnection({
+    label: "Weird Created",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/weird/v1`,
+    apiKey: "test-key",
+  });
+  const result = await discover(connection);
+  const models = result.connection.models;
+  assert.equal(models.find((m) => m.id === "weird-inf").createdAt, null);
+  assert.equal(models.find((m) => m.id === "weird-huge").createdAt, null);
+  assert.equal(models.find((m) => m.id === "weird-ok").createdAt, "2025-01-01T00:00:00.000Z");
 });
 
 test("probes chat and vision endpoints", async () => {
@@ -216,6 +246,142 @@ test("builds OpenCode and Pi configs without touching framework defaults", async
   assert.equal(piDoc.providers["mock-provider"].models.find((m) => m.id === "mock-vision-1").contextWindow, 200000);
   assert.equal(piDoc.providers["mock-provider"].models.find((m) => m.id === "mock-vision-1").maxTokens, 32000);
   await assert.rejects(readFile(path.join(home, ".pi", "agent", "settings.json"), "utf8"), /ENOENT/);
+});
+
+test("builds a MiMo Code config in the legacy provider format", async () => {
+  const connection = globalThis.openaiConnection;
+  const mimoFile = path.join(home, ".config", "mimocode", "mimocode.jsonc");
+  await mkdir(path.dirname(mimoFile), { recursive: true });
+  await writeFile(
+    mimoFile,
+    JSON.stringify({
+      $schema: "https://mimo.xiaomi.com/mimocode/config.json",
+      model: "keep/this",
+      provider: {
+        "mock-provider": {
+          options: { timeout: 1000 },
+          models: { "old-model": { name: "Old" } },
+        },
+        "other-provider": {
+          npm: "@ai-sdk/openai-compatible",
+          options: { baseURL: "https://other.example/v1" },
+          models: {},
+        },
+      },
+    }, null, 2),
+    "utf8",
+  );
+
+  const planResult = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["mock-vision-1"] }],
+    targets: [{ id: "mimo", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(planResult.status, 200, JSON.stringify(planResult.payload));
+  const file = planResult.payload.plan.files.find((f) => f.targetId === "mimo");
+  assert.equal(file.path, mimoFile);
+  assert.ok(!file.contentMasked.includes("test-key"));
+  const parsed = JSON.parse(file.contentMasked.replaceAll("••••••••••••", "test-key"));
+  assert.equal(parsed.$schema, "https://mimo.xiaomi.com/mimocode/config.json");
+  assert.equal(parsed.model, "keep/this");
+  assert.equal(parsed.provider["mock-provider"].npm, "@ai-sdk/openai-compatible");
+  assert.equal(parsed.provider["mock-provider"].name, "Mock Provider");
+  assert.equal(parsed.provider["mock-provider"].options.baseURL, `${mock.url}/v1`);
+  assert.equal(parsed.provider["mock-provider"].options.apiKey, "test-key");
+  assert.equal(parsed.provider["mock-provider"].options.timeout, 1000);
+  const model = parsed.provider["mock-provider"].models["mock-vision-1"];
+  assert.deepEqual(model.limit, { context: 200000, output: 32000 });
+  assert.equal(model.tool_call, true);
+  assert.equal(model.attachment, true);
+  assert.equal(model.reasoning, true);
+  assert.equal(parsed.provider["mock-provider"].models["old-model"], undefined);
+  assert.equal(parsed.provider["other-provider"], undefined);
+
+  const apply = await request("/api/apply", { method: "POST", body: { planId: planResult.payload.plan.id, backup: true } });
+  assert.equal(apply.status, 200, JSON.stringify(apply.payload));
+  const text = await readFile(mimoFile, "utf8");
+  assert.match(text, /"provider"/);
+  assert.doesNotMatch(text, /"providers"/);
+});
+
+test("maps MiMo Code protocols to AI SDK packages and supports env keys", async () => {
+  const anthropic = await createConnection({
+    label: "Mock Claude",
+    protocol: "anthropic",
+    baseUrl: `${mock.url}/anthropic`,
+    apiKey: "anthropic-key",
+    keyEnv: "MOCK_CLAUDE_API_KEY",
+  });
+  await discover(anthropic);
+  const responses = await createConnection({
+    label: "Mock Responses Mimo",
+    protocol: "openai-responses",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+  });
+  await discover(responses);
+
+  const planResult = await plan({
+    selections: [
+      { connectionId: anthropic.id, modelIds: ["mock-claude-3-5-sonnet"] },
+      { connectionId: responses.id, modelIds: ["mock-vision-1"] },
+    ],
+    targets: [{ id: "mimo", enabled: true, options: { keyMode: "env" } }],
+  });
+  assert.equal(planResult.status, 200, JSON.stringify(planResult.payload));
+  const file = planResult.payload.plan.files.find((f) => f.targetId === "mimo");
+  assert.ok(!file.contentMasked.includes("anthropic-key"));
+  assert.ok(!file.contentMasked.includes("test-key"));
+  assert.match(file.contentMasked, /\{env:MOCK_CLAUDE_API_KEY\}/);
+  assert.match(file.contentMasked, /\{env:MOCK_RESPONSES_MIMO_API_KEY\}/);
+  const parsed = JSON.parse(file.contentMasked);
+  assert.equal(parsed.provider["mock-claude"].npm, "@ai-sdk/anthropic");
+  assert.equal(parsed.provider["mock-claude"].options.baseURL, `${mock.url}/anthropic/v1`);
+  assert.equal(parsed.provider["mock-responses-mimo"].npm, "@ai-sdk/openai");
+  assert.equal(parsed.provider["mock-responses-mimo"].options.baseURL, `${mock.url}/v1`);
+});
+
+test("import scan reads MiMo Code providers without exposing keys", async () => {
+  const file = path.join(home, ".config", "mimocode", "mimocode.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    JSON.stringify({
+      provider: {
+        "mimo-import": {
+          name: "MiMo Import",
+          npm: "@ai-sdk/openai-compatible",
+          options: { baseURL: "https://mimo-import.example/v1", apiKey: "{env:MIMO_IMPORT_KEY}" },
+          models: {
+            "mimo-model": {
+              name: "MiMo Model",
+              tool_call: true,
+              attachment: true,
+              limit: { context: 64000, output: 4096 },
+            },
+          },
+        },
+      },
+    }, null, 2),
+    "utf8",
+  );
+
+  const { status, payload } = await request("/api/import/scan");
+  assert.equal(status, 200, JSON.stringify(payload));
+  const candidate = payload.candidates.find((c) => c.source === "mimo" && c.label === "MiMo Import");
+  assert.ok(candidate, JSON.stringify(payload.candidates));
+  assert.equal(candidate.protocol, "openai-chat");
+  assert.equal(candidate.keyEnv, "MIMO_IMPORT_KEY");
+  assert.ok(!("apiKey" in candidate));
+  assert.equal(candidate.models[0].contextWindow, 64000);
+  assert.equal(candidate.models[0].maxOutput, 4096);
+  assert.equal(candidate.models[0].vision, true);
+  assert.equal(candidate.models[0].tools, true);
+
+  const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
+  assert.equal(imported.status, 200, JSON.stringify(imported.payload));
+  assert.equal(imported.payload.imported.length, 1);
+  assert.equal(imported.payload.imported[0].label, "MiMo Import");
+  assert.equal(imported.payload.imported[0].modelCount, 1);
 });
 
 test("providers can be edited after creation", async () => {

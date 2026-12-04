@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export class UserError extends Error {
@@ -24,16 +24,6 @@ export function slugify(input, fallback = "provider") {
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
   return ascii || fallback;
-}
-
-export function uniqueId(base, taken) {
-  let id = base;
-  let n = 2;
-  while (taken.has(id)) {
-    id = `${base}-${n}`;
-    n += 1;
-  }
-  return id;
 }
 
 export function keyHint(key) {
@@ -159,24 +149,6 @@ export function parseJsonc(text, { label = "JSON" } = {}) {
   }
 }
 
-export async function readTextFile(path, { optional = true } = {}) {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if (optional && error.code === "ENOENT") return null;
-    throw error;
-  }
-}
-
-export async function pathExists(path) {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function writeFileAtomic(path, content, { mode = 0o644 } = {}) {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -198,22 +170,6 @@ export async function writeFileAtomic(path, content, { mode = 0o644 } = {}) {
     if (error.code !== "EEXIST" && error.code !== "EPERM" && error.code !== "EACCES") throw error;
   }
   return path;
-}
-
-export function deepClone(value) {
-  return value == null ? value : JSON.parse(JSON.stringify(value));
-}
-
-/** Merge patch into base. Objects merge recursively; arrays and scalars replace. */
-export function deepMerge(base, patch) {
-  if (patch === undefined) return deepClone(base);
-  if (base === null || typeof base !== "object" || Array.isArray(base)) return deepClone(patch);
-  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return deepClone(patch);
-  const out = { ...base };
-  for (const [key, value] of Object.entries(patch)) {
-    out[key] = key in out ? deepMerge(out[key], value) : deepClone(value);
-  }
-  return out;
 }
 
 export function normalizeBaseUrl(input) {
@@ -301,25 +257,6 @@ export function clampInt(value, { min = 1, max = 100_000_000, fallback = null } 
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-export function formatTokens(n) {
-  if (!Number.isFinite(n) || n <= 0) return "—";
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
-  return String(n);
-}
-
-export function compareIso(a, b) {
-  return String(a ?? "").localeCompare(String(b ?? ""));
-}
-
 export function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-export function pickDefined(obj) {
-  const out = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (value !== undefined) out[key] = value;
-  }
-  return out;
 }

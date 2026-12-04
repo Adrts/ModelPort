@@ -25,6 +25,21 @@ export const TARGETS = {
     defaults: { enabled: true, keyMode: "literal", configPath: "" },
     hint: "只更新 providers 与 models，不改默认模型。",
   },
+  mimo: {
+    id: "mimo",
+    name: "MiMo Code",
+    short: "MiMo",
+    mark: "MiMo",
+    description: "小米推出的终端 Coding Agent，配置文件沿用 OpenCode V1 的 provider 格式。",
+    homepage: "https://mimo.xiaomi.com/mimocode",
+    compatibleProtocols: PROTOCOL_VALUES,
+    cliNames: ["mimo"],
+    allowedBasenames: ["mimocode.json", "mimocode.jsonc", "config.json"],
+    keyModes: ["literal", "env", "none"],
+    keyModeLabels: { ...KEY_MODE_LABELS },
+    defaults: { enabled: true, keyMode: "literal", configPath: "" },
+    hint: "只更新 provider 与 models，不改默认模型。",
+  },
   pi: {
     id: "pi",
     name: "Pi",
@@ -58,10 +73,6 @@ export const TARGETS = {
 };
 
 export const TARGET_IDS = Object.keys(TARGETS);
-
-export function targetDefinition(id) {
-  return TARGETS[id] || null;
-}
 
 /** Metadata exposed to adapters and to the /api/targets response. */
 export function targetMetadata(id) {

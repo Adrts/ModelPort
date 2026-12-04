@@ -5,6 +5,7 @@ const PROBE_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nK0AAAAASUVORK5CYII=";
 
 const MAX_PAGES = 10;
+const MAX_MODELS = 5000;
 
 export function makeHeaders(connection, apiKey) {
   const headers = {
@@ -21,60 +22,95 @@ export function makeHeaders(connection, apiKey) {
   return headers;
 }
 
+const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+function timeoutError(url, timeoutMs) {
+  return new UserError(`请求超时（${Math.round(timeoutMs / 1000)} 秒）：${url}`, { code: "timeout", status: 504 });
+}
+
+/** 读取响应体，限制总字节数，避免异常提供商返回超大内容耗尽内存。 */
+async function readResponseText(res) {
+  if (!res.body) return res.text();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  let chunk = await reader.read();
+  while (!chunk.done) {
+    received += chunk.value.byteLength;
+    if (received > MAX_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new UserError(
+        `提供商响应超过 ${Math.round(MAX_RESPONSE_BYTES / 1024 / 1024)} MB，已中止读取。`,
+        { code: "response_too_large", status: 502, details: { url: res.url } },
+      );
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+    chunk = await reader.read();
+  }
+  return text + decoder.decode();
+}
+
 async function fetchJson(url, { connection, apiKey, method = "GET", body, timeoutMs = 45_000 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let res;
   try {
-    res = await fetch(url, {
-      method,
-      headers: { ...makeHeaders(connection, apiKey), ...(body ? { "content-type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-      redirect: "follow",
-    });
-  } catch (error) {
-    if (error.name === "AbortError") {
-      throw new UserError(`请求超时（${Math.round(timeoutMs / 1000)} 秒）：${url}`, { code: "timeout", status: 504 });
+    let res;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: { ...makeHeaders(connection, apiKey), ...(body ? { "content-type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+        redirect: "follow",
+      });
+    } catch (error) {
+      if (error.name === "AbortError") throw timeoutError(url, timeoutMs);
+      const cause = error.cause?.code || error.cause?.message || error.message;
+      throw new UserError(`无法连接提供商：${cause}`, { code: "network", status: 502, details: { url } });
     }
-    const cause = error.cause?.code || error.cause?.message || error.message;
-    throw new UserError(`无法连接提供商：${cause}`, { code: "network", status: 502, details: { url } });
+    let text;
+    try {
+      text = await readResponseText(res);
+    } catch (error) {
+      if (error.name === "AbortError") throw timeoutError(url, timeoutMs);
+      throw error;
+    }
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        /* handled below */
+      }
+    }
+    if (!res.ok) {
+      const snippet = maskSecretText(text.slice(0, 300).replace(/\s+/g, " ").trim(), [apiKey]);
+      const message = res.status === 401 || res.status === 403
+        ? `认证失败（HTTP ${res.status}），请检查 API Key 是否有权限。${snippet ? ` 提供商返回：${snippet}` : ""}`
+        : res.status === 404
+          ? `接口不存在（HTTP 404）：${url}。请确认 Base URL 是否需要包含 /v1，或查看服务商文档。`
+          : res.status === 429
+            ? "请求被限流（HTTP 429），请稍后再试。"
+            : `提供商返回 HTTP ${res.status}${snippet ? `：${snippet}` : ""}`;
+      throw new UserError(message, {
+        code: "provider_http",
+        status: 502,
+        details: { httpStatus: res.status, url },
+      });
+    }
+    if (json === null) {
+      const snippet = maskSecretText(text.slice(0, 200).replace(/\s+/g, " ").trim(), [apiKey]);
+      throw new UserError(`提供商返回的不是 JSON，可能地址不是 API 根路径。${snippet ? ` 响应开头：${snippet}` : ""}`, {
+        code: "invalid_response",
+        status: 502,
+        details: { url },
+      });
+    }
+    return { json, status: res.status, headers: res.headers };
   } finally {
     clearTimeout(timer);
   }
-  const text = await res.text();
-  let json = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      /* handled below */
-    }
-  }
-  if (!res.ok) {
-    const snippet = maskSecretText(text.slice(0, 300).replace(/\s+/g, " ").trim(), [apiKey]);
-    const message = res.status === 401 || res.status === 403
-      ? `认证失败（HTTP ${res.status}），请检查 API Key 是否有权限。${snippet ? ` 提供商返回：${snippet}` : ""}`
-      : res.status === 404
-        ? `接口不存在（HTTP 404）：${url}。请确认 Base URL 是否需要包含 /v1，或查看服务商文档。`
-        : res.status === 429
-          ? "请求被限流（HTTP 429），请稍后再试。"
-          : `提供商返回 HTTP ${res.status}${snippet ? `：${snippet}` : ""}`;
-    throw new UserError(message, {
-      code: "provider_http",
-      status: 502,
-      details: { httpStatus: res.status, url },
-    });
-  }
-  if (json === null) {
-    const snippet = maskSecretText(text.slice(0, 200).replace(/\s+/g, " ").trim(), [apiKey]);
-    throw new UserError(`提供商返回的不是 JSON，可能地址不是 API 根路径。${snippet ? ` 响应开头：${snippet}` : ""}`, {
-      code: "invalid_response",
-      status: 502,
-      details: { url },
-    });
-  }
-  return { json, status: res.status, headers: res.headers };
 }
 
 function firstNumber(...values) {
@@ -136,8 +172,9 @@ function normalizeRawModel(raw, protocol) {
   );
   const createdRaw = raw.created ?? raw.created_at ?? raw.createdAt;
   let created = null;
-  if (typeof createdRaw === "number") {
-    created = new Date(createdRaw > 1e12 ? createdRaw : createdRaw * 1000).toISOString();
+  if (typeof createdRaw === "number" && Number.isFinite(createdRaw)) {
+    const date = new Date(createdRaw > 1e12 ? createdRaw : createdRaw * 1000);
+    if (!Number.isNaN(date.getTime())) created = date.toISOString();
   } else if (typeof createdRaw === "string" && !Number.isNaN(Date.parse(createdRaw))) {
     created = new Date(createdRaw).toISOString();
   }
@@ -263,6 +300,13 @@ export async function discoverModels({ connection, apiKey, logger = () => {} }) 
   if (connection.protocol === "anthropic") result = await discoverAnthropic(connection, apiKey);
   else result = await discoverOpenAi(connection, apiKey);
 
+  // 先做通用上限检查，再进入各协议共用的归一化与能力补全。
+  if (result.raw.length > MAX_MODELS) {
+    throw new UserError(
+      `提供商返回了 ${result.raw.length} 个模型，超过 ${MAX_MODELS} 个上限；请检查接口是否返回了异常数据。`,
+      { code: "too_many_models", status: 502 },
+    );
+  }
   const rawModels = result.raw.map((raw) => normalizeRawModel(raw, connection.protocol)).filter(Boolean);
   if (!rawModels.length) {
     throw new UserError("模型列表中没有可识别的模型 ID。", { code: "empty_models", status: 502 });

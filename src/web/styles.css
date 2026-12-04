@@ -1782,6 +1782,12 @@ textarea:disabled {
   border-color: var(--accent-line);
 }
 
+.target-mark.mimo {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 25%, transparent);
+}
+
 .target-mark.pi {
   color: var(--blue);
   background: var(--blue-soft);

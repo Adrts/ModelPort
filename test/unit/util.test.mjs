@@ -14,6 +14,7 @@ import { prettyModelName } from "../../src/core/heuristics.mjs";
 import { protocolFromPackage } from "../../src/core/importers.mjs";
 import { capabilityBadges } from "../../src/web/cap-badges.mjs";
 import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
+import { normalizeLimits } from "../../src/core/modelport-config.mjs";
 
 test("resolveModelLimits writes context when output is missing", () => {
   const applied = resolveModelLimits({ contextWindow: 128000, maxOutput: null }, {});
@@ -73,6 +74,23 @@ test("unifiedDiff marks changes", () => {
   assert.match(diff, /-b/);
   assert.match(diff, /\+B/);
   assert.equal(unifiedDiff("same\n", "same\n"), "");
+});
+
+test("unifiedDiff falls back for very large inputs instead of building a quadratic table", () => {
+  const oldLines = Array.from({ length: 3000 }, (_, i) => `old line ${i}`);
+  const newLines = Array.from({ length: 3000 }, (_, i) => `new line ${i}`);
+  const diff = unifiedDiff(oldLines.join("\n"), newLines.join("\n"), { oldLabel: "old", newLabel: "new" });
+  assert.match(diff, /^--- old/);
+  assert.match(diff, /@@ -1,3000 \+1,3000 @@/);
+  assert.match(diff, /-old line 0/);
+  assert.match(diff, /\+new line 2999/);
+});
+
+test("normalizeLimits clamps the output cap to the token ceiling", () => {
+  assert.equal(normalizeLimits({ maxOutput: 30000 }).maxOutput, 30000);
+  assert.equal(normalizeLimits({ maxOutput: 1e15 }).maxOutput, 20_000_000);
+  assert.equal(normalizeLimits({ maxOutput: 0 }).maxOutput, 0);
+  assert.equal(normalizeLimits({ maxOutput: -5 }).maxOutput, 0);
 });
 
 test("updateDshProviders replaces providers with exactly the selected set", () => {

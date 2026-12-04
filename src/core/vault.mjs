@@ -70,8 +70,4 @@ export class Vault {
   async delete(id) {
     if (this.keys.delete(id)) await this.save();
   }
-
-  list() {
-    return [...this.keys.keys()];
-  }
 }
