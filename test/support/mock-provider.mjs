@@ -93,6 +93,43 @@ export async function startMockProvider() {
       });
     }
 
+    if (path === "/deepseek/v1/models") {
+      if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
+      return json(200, {
+        object: "list",
+        data: [
+          {
+            id: "ds-flash",
+            object: "model",
+            owned_by: "deepseek",
+            name: "DeepSeek Flash",
+            context_window: 1048576,
+            max_output_tokens: 393216,
+            input_modalities: ["text", "image"],
+            output_modalities: ["text"],
+            effort: { supported_levels: ["low", "high", "max"], default_level: "high" },
+            api_capabilities: {
+              anthropic_messages: { system_prompt_update: "in-history", tool_update: "addition-only" },
+            },
+          },
+          {
+            id: "ds-pro",
+            object: "model",
+            owned_by: "deepseek",
+            name: "DeepSeek Pro",
+            context_window: 1048576,
+            max_output_tokens: 393216,
+            input_modalities: ["text"],
+            output_modalities: ["text"],
+            effort: { supported_levels: ["low", "high", "max"], default_level: "high" },
+            api_capabilities: {
+              anthropic_messages: { system_prompt_update: "leading-only", tool_update: "leading-only" },
+            },
+          },
+        ],
+      });
+    }
+
     if (path === "/v1/chat/completions") {
       if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
       const model = body?.model || "";

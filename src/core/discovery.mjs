@@ -160,6 +160,7 @@ function normalizeRawModel(raw, protocol) {
     raw.supportsReasoning,
     raw.capabilities?.reasoning,
     Array.isArray(raw.reasoning_options) && raw.reasoning_options.length ? true : undefined,
+    Array.isArray(raw.effort?.supported_levels) && raw.effort.supported_levels.length ? true : undefined,
     supported.has("reasoning") || supported.has("reasoning_effort") || supported.has("include_reasoning") ? true : undefined,
   );
   const tools = boolFrom(
@@ -204,6 +205,19 @@ function normalizeRawModel(raw, protocol) {
     raw.capabilities?.webSearch,
     supported.has("web_search_options") || supported.has("web_search") ? true : undefined,
   );
+  // DeepSeek 风格：api_capabilities.anthropic_messages.system_prompt_update
+  // 为 in-history 时，表示系统消息可以在对话中途插入。
+  const systemPromptUpdate = raw.api_capabilities?.anthropic_messages?.system_prompt_update;
+  const midConversationSystem = typeof systemPromptUpdate === "string"
+    ? systemPromptUpdate === "in-history"
+    : boolFrom(
+        raw.supports_mid_conversation_system,
+        raw.supportsMidConversationSystem,
+        raw.mid_conversation_system,
+        raw.midConversationSystem,
+        raw.capabilities?.mid_conversation_system,
+        raw.capabilities?.midConversationSystem,
+      );
   const createdRaw = raw.created ?? raw.created_at ?? raw.createdAt;
   let created = null;
   if (typeof createdRaw === "number" && Number.isFinite(createdRaw)) {
@@ -246,11 +260,14 @@ function normalizeRawModel(raw, protocol) {
     pdf,
     structuredOutput,
     webSearch,
+    midConversationSystem,
     reasoningEfforts: Array.isArray(raw.reasoning_efforts)
       ? raw.reasoning_efforts
       : Array.isArray(raw.reasoning_options)
         ? raw.reasoning_options.flatMap((x) => x?.values || []).filter((x) => typeof x === "string")
-        : [],
+        : Array.isArray(raw.effort?.supported_levels)
+          ? raw.effort.supported_levels.filter((x) => typeof x === "string")
+          : [],
     modalities:
       Array.isArray(inputModalities) || Array.isArray(outputModalities)
         ? {

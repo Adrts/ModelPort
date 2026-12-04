@@ -1,7 +1,8 @@
 /*
  * ZCode 适配器：写入 ~/.zcode/v2/provider_config.json 的 providerRules，
  * 并把选中模型的上下文窗口与最大输出写入 modelConfigRules.providerModelRules。
- * 保留其他提供商、其他模型规则和默认模型。
+ * 用本次选择替换 ModelPort 管理的自定义提供商和模型规则；官方 builtin/account、
+ * bigmodel 等条目以及默认模型选择保留。
  *
  * 生成结果示例（两个提供商，每个两个模型；enabled/logo/visibility、
  * inputFormat/reasoningLevel、defaultModelSelection 为已有值时原样保留）：
@@ -137,6 +138,20 @@ const API_TYPE_BY_PROTOCOL = {
 
 function asObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+/**
+ * ModelPort 管理的自定义提供商规则：非内置/登录账号、无模板、group 为
+ * standard-personal（或缺省）。官方 builtin/account、bigmodel 等条目属于
+ * ZCode 自身设置，写入时保留。
+ */
+function isManagedRule(rule) {
+  const value = asObject(rule);
+  const providerId = typeof value.providerId === "string" ? value.providerId : "";
+  if (!providerId || ZCODE_RESERVED_PROVIDER_ID.test(providerId)) return false;
+  if (typeof value.templateId === "string") return false;
+  const group = asObject(value.config).group;
+  return !group || group === "standard-personal";
 }
 
 function choosePath(ctx) {
@@ -332,19 +347,44 @@ export const zcodeAdapter = {
       source = asObject(doc.config);
     }
 
-    const existingRules = asObject(source.providerConfigRules).providerRules;
-    const rules = Array.isArray(existingRules) ? [...existingRules] : [];
-    const order = Array.isArray(source.providerOrder) ? [...source.providerOrder] : [];
+    const existingRules = Array.isArray(asObject(source.providerConfigRules).providerRules)
+      ? asObject(source.providerConfigRules).providerRules
+      : [];
+    const selectedIds = new Set(ctx.entries.map((entry) => entry.providerId));
+    const managedIds = new Set(
+      existingRules.filter(isManagedRule).map((rule) => asObject(rule).providerId),
+    );
+    const nonManagedIds = new Set(
+      existingRules.filter((rule) => !isManagedRule(rule)).map((rule) => asObject(rule).providerId),
+    );
+    // 与 OpenCode / Pi / DSH 一致：用本次选择替换自定义提供商列表。
+    const rules = existingRules.filter(
+      (rule) => !isManagedRule(rule) || selectedIds.has(asObject(rule).providerId),
+    );
+    const order = (Array.isArray(source.providerOrder) ? source.providerOrder : []).filter(
+      (id) => !managedIds.has(id) || selectedIds.has(id),
+    );
+
+    const selectedModelKeys = new Set();
+    for (const entry of ctx.entries) {
+      for (const id of modelIds(entry)) selectedModelKeys.add(`${entry.providerId}\u0000${id}`);
+    }
+    const keepModelRule = (rule) => {
+      const value = asObject(rule);
+      const providerId = typeof value.providerId === "string" ? value.providerId : "";
+      const modelId = typeof value.modelId === "string" ? value.modelId : "";
+      if (!providerId || !modelId) return true;
+      if (nonManagedIds.has(providerId) || ZCODE_RESERVED_PROVIDER_ID.test(providerId)) return true;
+      return selectedModelKeys.has(`${providerId}\u0000${modelId}`);
+    };
 
     // providerModelRules 只覆盖想改的字段；manualProviderModelRules 是 ZCode
     // 里关闭 Smart 配置后的完整模型参数，两者不能同时出现同一个模型。
     const modelRules = asObject(source.modelConfigRules);
-    const providerModelRules = Array.isArray(modelRules.providerModelRules)
-      ? [...modelRules.providerModelRules]
-      : [];
-    const manualModelRules = Array.isArray(modelRules.manualProviderModelRules)
-      ? [...modelRules.manualProviderModelRules]
-      : [];
+    const providerModelRules = (Array.isArray(modelRules.providerModelRules) ? modelRules.providerModelRules : [])
+      .filter(keepModelRule);
+    const manualModelRules = (Array.isArray(modelRules.manualProviderModelRules) ? modelRules.manualProviderModelRules : [])
+      .filter(keepModelRule);
     const manualModelKeys = new Set();
     for (const manualRule of manualModelRules) {
       const item = asObject(manualRule);
@@ -426,7 +466,7 @@ export const zcodeAdapter = {
           existing: existingText,
           warnings: [...warnings],
           notes: [
-            "只新增/更新本次选中提供商及其模型 ID，并把上下文窗口与最大输出写入 modelConfigRules.providerModelRules；其他提供商（含官方 zai/bigmodel 的覆盖规则）、其他模型规则与默认模型选择保持不变。",
+            "用本次选中的提供商和模型替换自定义 providerRules / providerModelRules；官方 builtin/account、bigmodel 等条目和默认模型选择保持不变。",
             "ZCode 每秒检查一次这个文件，应用后自动生效，不需要重启；在模型选择器里选择对应模型即可。",
           ],
         },

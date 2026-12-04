@@ -8,6 +8,7 @@ const THEME_KEY = "modelport.theme";
 const REASONING_MODE_KEY = "modelport.reasoning-mode.v1";
 const REASONING_MODES = ["follow", "on", "off"];
 const REASONING_MODE_LABELS = { follow: "跟随", on: "开启", off: "关闭" };
+const DEFAULT_REASONING_MODE = "on";
 const REASONING_MODE_TITLES = {
   follow: "跟随提供商的推理能力",
   on: "本次导出强制开启推理",
@@ -33,6 +34,16 @@ const CAPABILITY_LABELS = {
   structuredOutput: "结构化输出",
   webSearch: "原生联网",
   midConversationSystem: "对话中系统消息",
+};
+// 默认导出画像：常用能力强制开启，容易不兼容的能力默认关闭，输入模态跟随提供商。
+const DEFAULT_CAPABILITY_MODES = {
+  vision: "follow",
+  video: "follow",
+  pdf: "follow",
+  tools: "on",
+  structuredOutput: "off",
+  webSearch: "off",
+  midConversationSystem: "off",
 };
 
 const state = {
@@ -202,9 +213,9 @@ function toggleTheme() {
 function loadReasoningMode() {
   try {
     const mode = localStorage.getItem(REASONING_MODE_KEY);
-    return REASONING_MODES.includes(mode) ? mode : "follow";
+    return REASONING_MODES.includes(mode) ? mode : DEFAULT_REASONING_MODE;
   } catch {
-    return "follow";
+    return DEFAULT_REASONING_MODE;
   }
 }
 
@@ -226,7 +237,9 @@ function loadCapabilityModes() {
   }
   const modes = {};
   for (const key of CAPABILITY_KEYS) {
-    modes[key] = CAPABILITY_MODES.includes(raw?.[key]) ? raw[key] : "follow";
+    modes[key] = CAPABILITY_MODES.includes(raw?.[key])
+      ? raw[key]
+      : DEFAULT_CAPABILITY_MODES[key] || "follow";
   }
   return modes;
 }
