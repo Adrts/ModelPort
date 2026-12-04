@@ -48,6 +48,9 @@
         "pi": {
           "$ref": "#/$defs/agentOptions"
         },
+        "zcode": {
+          "$ref": "#/$defs/agentOptions"
+        },
         "dsh": {
           "$ref": "#/$defs/agentOptions"
         }

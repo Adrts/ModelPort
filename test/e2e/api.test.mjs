@@ -51,6 +51,8 @@ before(async () => {
   process.env.AMC_HOME = home;
   process.env.AMC_DATA_DIR = dataDir;
   process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
+  // ZCode 桌面端会向子进程注入该变量；测试里必须指向临时 home，避免读到真实配置。
+  process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = path.join(home, ".zcode", "v2", "provider_config.json");
   const { startServer } = await import("../../src/server/app.mjs");
   app = await startServer({ port: 39000 + Math.floor(Math.random() * 1500), open: false });
   token = app.token;
@@ -62,12 +64,12 @@ after(async () => {
   await rm(tempRoot, { recursive: true, force: true });
 });
 
-test("bootstrap exposes four targets and provider-only metadata", async () => {
+test("bootstrap exposes five targets and provider-only metadata", async () => {
   const { status, payload } = await request("/api/state");
   assert.equal(status, 200);
   assert.equal(payload.app.name, "ModelPort");
-  assert.equal(payload.targets.length, 4);
-  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "opencode", "pi"]);
+  assert.equal(payload.targets.length, 5);
+  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "opencode", "pi", "zcode"]);
   const dsh = payload.targets.find((t) => t.id === "dsh");
   assert.deepEqual(dsh.defaults, { enabled: true, keyMode: "env", configPath: "" });
   assert.deepEqual(dsh.keyModes, ["env", "none"]);
@@ -78,6 +80,13 @@ test("bootstrap exposes four targets and provider-only metadata", async () => {
   assert.equal(mimo.mark, "MiMo");
   assert.ok(mimo.compatibleProtocols.includes("anthropic"));
   assert.ok(mimo.path.includes("mimocode") && /mimocode\.jsonc?$/.test(mimo.path));
+  const zcode = payload.targets.find((t) => t.id === "zcode");
+  assert.deepEqual(zcode.defaults, { enabled: true, keyMode: "literal", configPath: "" });
+  assert.deepEqual(zcode.keyModes, ["literal", "none"]);
+  assert.equal(zcode.mark, "Z");
+  assert.ok(zcode.compatibleProtocols.includes("anthropic") && zcode.compatibleProtocols.includes("openai-responses"));
+  assert.ok(zcode.path.endsWith(path.join(".zcode", "v2", "provider_config.json")));
+  assert.equal(zcode.exists, false);
   assert.deepEqual(payload.protocols.map((p) => p.id), ["openai-chat", "openai-responses", "anthropic"]);
   assert.ok(payload.protocols.every((p) => p.short && p.hint));
   assert.equal(payload.catalog, undefined);
@@ -384,6 +393,244 @@ test("import scan reads MiMo Code providers without exposing keys", async () => 
   assert.equal(imported.payload.imported[0].modelCount, 1);
 });
 
+test("writes and merges ZCode provider_config.json without touching other rules", async () => {
+  const connection = globalThis.openaiConnection;
+  const file = path.join(home, ".zcode", "v2", "provider_config.json");
+  const selections = [{ connectionId: connection.id, modelIds: ["mock-vision-1"] }];
+  const zcodeOnly = (keyMode) => [{ id: "zcode", enabled: true, options: { keyMode } }];
+  const zcodeFile = (payload) => payload.plan.files.find((f) => f.targetId === "zcode");
+  const ruleOf = (doc, providerId) => doc.config.providerConfigRules.providerRules.find((r) => r.providerId === providerId);
+  // 预览会把所有 apiKey 打码；只有 mock-provider 的密钥需要解回来做逐字段断言，
+  // 其他提供商的密钥位置用占位符对比，正好证明“原样保留、没被改动”。
+  const unmask = (content) => JSON.parse(content.replaceAll("••••••••••••", "test-key"));
+
+  // ZCode 还没初始化过：直接创建个人配置，文件里只能有 ZCode 认识的字段。
+  const created = await plan({ selections, targets: zcodeOnly("literal") });
+  assert.equal(created.status, 200, JSON.stringify(created.payload));
+  assert.equal(created.payload.plan.files.filter((f) => f.targetId === "zcode").length, 1);
+  assert.equal(zcodeFile(created.payload).path, file);
+  assert.equal(zcodeFile(created.payload).status, "new");
+  assert.ok(!zcodeFile(created.payload).contentMasked.includes("test-key"));
+  const fresh = unmask(zcodeFile(created.payload).contentMasked);
+  assert.deepEqual(fresh, {
+    schemaVersion: 1,
+    config: {
+      providerOrder: ["mock-provider"],
+      providerConfigRules: {
+        providerRules: [
+          {
+            providerId: "mock-provider",
+            providerName: "Mock Provider",
+            config: {
+              group: "standard-personal",
+              access: { type: "api-key", apiKey: "test-key" },
+              api: { type: "openai-chat-completions", baseUrl: `${mock.url}/v1` },
+              personalModelIds: ["mock-vision-1"],
+              modelOrder: ["mock-vision-1"],
+            },
+          },
+        ],
+      },
+      modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },
+    },
+  });
+
+  const apply = await request("/api/apply", { method: "POST", body: { planId: created.payload.plan.id, backup: true } });
+  assert.equal(apply.status, 200, JSON.stringify(apply.payload));
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), fresh);
+
+  // ZCode 自己写出的配置里可能还有别的提供商、模型规则和默认模型：合并时原样保留。
+  const existing = {
+    schemaVersion: 1,
+    config: {
+      providerOrder: ["old-provider"],
+      providerConfigRules: {
+        providerRules: [
+          {
+            providerId: "builtin:zai",
+            templateId: "builtin:zai",
+            config: { access: { type: "api-key", apiKey: "zai-override-key" } },
+          },
+          {
+            providerId: "old-provider",
+            providerName: "Old Provider",
+            config: {
+              group: "standard-personal",
+              access: { type: "api-key", apiKey: "old-key" },
+              api: { type: "openai-chat-completions", baseUrl: "https://old.example/v1" },
+              personalModelIds: ["old-model"],
+              modelOrder: ["old-model"],
+            },
+          },
+        ],
+      },
+      modelConfigRules: {
+        providerModelRules: [
+          { providerId: "old-provider", modelId: "old-model", config: { properties: { contextWindow: 64000 } } },
+        ],
+        manualProviderModelRules: [],
+      },
+      defaultModelSelection: { providerId: "old-provider", modelId: "old-model" },
+    },
+  };
+  await writeFile(file, JSON.stringify(existing, null, 2), "utf8");
+
+  const merged = await plan({ selections, targets: zcodeOnly("literal") });
+  assert.equal(merged.status, 200, JSON.stringify(merged.payload));
+  assert.equal(zcodeFile(merged.payload).status, "update");
+  const mergedDoc = unmask(zcodeFile(merged.payload).contentMasked);
+  assert.deepEqual(mergedDoc.config.providerOrder, ["old-provider", "mock-provider"]);
+  const rules = mergedDoc.config.providerConfigRules.providerRules;
+  const [builtinRule, oldRule, mockRule] = rules;
+  // 内置模板覆盖规则与其他提供商原样保留；密钥位置是打码占位符，说明没被 ModelPort 动过。
+  assert.deepEqual(builtinRule, {
+    providerId: "builtin:zai",
+    templateId: "builtin:zai",
+    config: { access: { type: "api-key", apiKey: "test-key" } },
+  });
+  assert.deepEqual(oldRule, {
+    providerId: "old-provider",
+    providerName: "Old Provider",
+    config: {
+      group: "standard-personal",
+      access: { type: "api-key", apiKey: "test-key" },
+      api: { type: "openai-chat-completions", baseUrl: "https://old.example/v1" },
+      personalModelIds: ["old-model"],
+      modelOrder: ["old-model"],
+    },
+  });
+  assert.deepEqual(mockRule, ruleOf(fresh, "mock-provider"));
+  assert.deepEqual(mergedDoc.config.modelConfigRules, existing.config.modelConfigRules);
+  assert.deepEqual(mergedDoc.config.defaultModelSelection, existing.config.defaultModelSelection);
+
+  // 用户在 ZCode 里加过的请求头、停用与隐藏状态都要保留，并把可能导致“看不到模型”的状态提醒出来。
+  const tuned = structuredClone(mergedDoc);
+  Object.assign(ruleOf(tuned, "mock-provider").config.api, { headers: { "x-custom": "kept" } });
+  Object.assign(ruleOf(tuned, "mock-provider"), { enabled: false });
+  ruleOf(tuned, "mock-provider").config.visibility = "hidden";
+  await writeFile(file, JSON.stringify(tuned, null, 2), "utf8");
+  const retuned = await plan({ selections, targets: zcodeOnly("literal") });
+  assert.equal(retuned.status, 200, JSON.stringify(retuned.payload));
+  const retunedRule = ruleOf(unmask(zcodeFile(retuned.payload).contentMasked), "mock-provider");
+  assert.deepEqual(retunedRule.config.api.headers, { "x-custom": "kept" });
+  assert.equal(retunedRule.enabled, false);
+  assert.equal(retunedRule.config.visibility, "hidden");
+  const retunedTarget = retuned.payload.plan.targets.find((t) => t.id === "zcode");
+  assert.ok(retunedTarget.warnings.some((w) => w.includes("enabled: false")), JSON.stringify(retunedTarget.warnings));
+  assert.ok(retunedTarget.warnings.some((w) => w.includes("visibility: hidden")), JSON.stringify(retunedTarget.warnings));
+
+  // ZCode 不支持环境变量引用：请求 env 时回退为不写密钥，而不是静默写明文。
+  // 不写密钥时只保留 access.type，与 ZCode 自己的写法一致。
+  for (const keyMode of ["none", "env"]) {
+    const result = await plan({ selections, targets: zcodeOnly(keyMode) });
+    assert.equal(result.status, 200, JSON.stringify(result.payload));
+    const content = zcodeFile(result.payload).contentMasked;
+    assert.ok(!content.includes("test-key"));
+    assert.deepEqual(ruleOf(JSON.parse(content), "mock-provider").config.access, { type: "api-key" });
+  }
+
+  // 内容一致后再次规划应标记为 unchanged。
+  await writeFile(file, `${JSON.stringify(mergedDoc, null, 2)}\n`, "utf8");
+  const replan = await plan({ selections, targets: zcodeOnly("literal") });
+  assert.equal(zcodeFile(replan.payload).status, "unchanged");
+});
+
+test("refuses to rewrite a ZCode config with an unsupported schemaVersion", async () => {
+  const connection = globalThis.openaiConnection;
+  const file = path.join(home, ".zcode", "v2", "provider_config.json");
+  const future = `${JSON.stringify(
+    { schemaVersion: 2, config: { providerConfigRules: { providerRules: [] } } },
+    null,
+    2,
+  )}\n`;
+  await writeFile(file, future, "utf8");
+  const selections = [{ connectionId: connection.id, modelIds: ["mock-vision-1"] }];
+
+  // 其他目标照常生成；ZCode 这个目标失败并说明原因。
+  const mixed = await plan({
+    selections,
+    targets: [
+      { id: "opencode", enabled: true, options: {} },
+      { id: "zcode", enabled: true, options: { keyMode: "literal" } },
+    ],
+  });
+  assert.equal(mixed.status, 200, JSON.stringify(mixed.payload));
+  const zcodeTarget = mixed.payload.plan.targets.find((t) => t.id === "zcode");
+  assert.equal(zcodeTarget.ok, false);
+  assert.ok(zcodeTarget.error.includes("schemaVersion"), zcodeTarget.error);
+  assert.equal(mixed.payload.plan.files.some((f) => f.targetId === "zcode"), false);
+
+  // 只选 ZCode 时不生成任何文件，磁盘上的原文件保持原样。
+  const refused = await plan({ selections, targets: [{ id: "zcode", enabled: true, options: { keyMode: "literal" } }] });
+  assert.equal(refused.status, 400, JSON.stringify(refused.payload));
+  assert.equal(refused.payload.error.code, "no_writable_targets");
+  assert.equal(await readFile(file, "utf8"), future);
+});
+
+test("import scan reads ZCode provider rules without exposing keys", async () => {
+  const file = path.join(home, ".zcode", "v2", "provider_config.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      schemaVersion: 1,
+      config: {
+        providerOrder: ["zcode-anthropic"],
+        providerConfigRules: {
+          providerRules: [
+            {
+              providerId: "zcode-anthropic",
+              providerName: "ZCode Anthropic",
+              config: {
+                group: "standard-personal",
+                access: { type: "api-key", apiKey: "zcode-literal-key" },
+                api: { type: "anthropic-messages", baseUrl: "https://zcode-anthropic.example" },
+                personalModelIds: ["glm-5.2", "glm-5.1"],
+                modelOrder: ["glm-5.2", "glm-5.1"],
+              },
+            },
+            // 内置模板的覆盖规则与官方套餐不是自定义提供商，不应被导入。
+            {
+              providerId: "builtin:zai",
+              templateId: "builtin:zai",
+              config: { access: { type: "api-key", apiKey: "zai-override-key" } },
+            },
+            {
+              providerId: "bigmodel-coding-plan",
+              providerName: "BigModel Coding Plan",
+              config: {
+                group: "bigmodel-family",
+                access: { type: "zhipu-coding-plan-api-key", apiKey: "plan-key" },
+                api: { type: "anthropic-messages", baseUrl: "https://open.bigmodel.cn/api/anthropic" },
+              },
+            },
+          ],
+        },
+        modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },
+      },
+    }, null, 2),
+    "utf8",
+  );
+
+  const { status, payload } = await request("/api/import/scan");
+  assert.equal(status, 200, JSON.stringify(payload));
+  const zcodeCandidates = payload.candidates.filter((c) => c.source === "zcode");
+  assert.equal(zcodeCandidates.length, 1, JSON.stringify(zcodeCandidates));
+  const [candidate] = zcodeCandidates;
+  assert.equal(candidate.label, "ZCode Anthropic");
+  assert.equal(candidate.providerId, "zcode-anthropic");
+  assert.equal(candidate.protocol, "anthropic");
+  assert.equal(candidate.baseUrl, "https://zcode-anthropic.example");
+  assert.equal(candidate.keyHint, "zcod…-key");
+  assert.ok(!("apiKey" in candidate));
+  assert.deepEqual(candidate.models.map((m) => m.id), ["glm-5.2", "glm-5.1"]);
+
+  const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
+  assert.equal(imported.status, 200, JSON.stringify(imported.payload));
+  assert.equal(imported.payload.imported.length, 1);
+  assert.equal(imported.payload.imported[0].label, "ZCode Anthropic");
+  assert.equal(imported.payload.imported[0].modelCount, 2);
+});
+
 test("providers can be edited after creation", async () => {
   const connection = globalThis.openaiConnection;
   const result = await request(`/api/connections/${connection.id}`, {
@@ -676,6 +923,34 @@ test("DSH omits the credential reference in none mode", async () => {
   const block = content.slice(content.indexOf("mock-provider:"));
   const head = block.slice(0, block.indexOf("models:"));
   assert.doesNotMatch(head, /apiKeyEnv/);
+});
+
+test("DSH omits capacities the provider did not declare", async () => {
+  const connection = await createConnection({
+    label: "Mock No Output",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_NO_OUTPUT_API_KEY",
+  });
+  await discover(connection);
+  const overrides = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: { "mock-text-1": { contextWindow: null, maxOutput: null } } },
+  });
+  assert.equal(overrides.status, 200, JSON.stringify(overrides.payload));
+
+  const result = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }],
+    limits: { maxOutput: 0 },
+    targets: [{ id: "dsh", enabled: true, options: { keyMode: "none" } }],
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.payload));
+  const content = result.payload.plan.files.find((f) => f.targetId === "dsh").contentMasked;
+  assert.match(content, /mock-text-1/);
+  assert.doesNotMatch(content, /undefined/);
+  assert.doesNotMatch(content, /contextWindow:/);
+  assert.doesNotMatch(content, /maxTokens:/);
 });
 
 test("import scan offers existing OpenCode providers without exposing keys", async () => {

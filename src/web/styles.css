@@ -30,6 +30,8 @@
   --blue-soft: rgba(130, 184, 255, 0.1);
   --purple: #c3a8ff;
   --purple-soft: rgba(195, 168, 255, 0.1);
+  --cyan: #7dd7e8;
+  --cyan-soft: rgba(125, 215, 232, 0.1);
   --code-bg: #05080c;
   --code-text: #c8d6e3;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.36);
@@ -61,6 +63,8 @@ html[data-theme="light"] {
   --blue-soft: rgba(37, 99, 168, 0.08);
   --purple: #6d4bb8;
   --purple-soft: rgba(109, 75, 184, 0.08);
+  --cyan: #1f7f96;
+  --cyan-soft: rgba(31, 127, 150, 0.08);
   --code-bg: #111820;
   --code-text: #d7e2ec;
   --shadow: 0 18px 50px rgba(53, 45, 30, 0.12);
@@ -1798,6 +1802,12 @@ textarea:disabled {
   color: var(--purple);
   background: var(--purple-soft);
   border-color: color-mix(in srgb, var(--purple) 25%, transparent);
+}
+
+.target-mark.zcode {
+  color: var(--cyan);
+  background: var(--cyan-soft);
+  border-color: color-mix(in srgb, var(--cyan) 25%, transparent);
 }
 
 .target-title {

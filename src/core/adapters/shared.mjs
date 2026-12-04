@@ -31,6 +31,10 @@ export function protocolLabel(protocol) {
   return PROTOCOLS[protocol]?.label || protocol;
 }
 
+// ZCode 把这两个前缀留给内置模板与登录账号，自定义提供商不能占用。
+// 适配器 build 与导入扫描共用一份，避免两处正则漂移。
+export const ZCODE_RESERVED_PROVIDER_ID = /^(builtin:|account:)/;
+
 export function envVarName(entry) {
   if (entry.envVar) return entry.envVar;
   return `${entry.providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "PROVIDER"}_API_KEY`;
@@ -57,8 +61,9 @@ export function targetBaseUrl(protocol, baseUrl) {
 export function resolveModelLimits(model, limits = {}) {
   const context = Number(model.contextWindow);
   const output = Number(model.maxOutput);
-  const rawContext = Number.isFinite(context) && context > 0 ? context : null;
-  const rawOutput = Number.isFinite(output) && output > 0 ? output : null;
+  // DSH（llm-pi-ai）要求容量是正整数；其他目标同样按 token 计数导出。
+  const rawContext = Number.isFinite(context) && context > 0 ? Math.round(context) : null;
+  const rawOutput = Number.isFinite(output) && output > 0 ? Math.round(output) : null;
   const cap = Number(limits?.maxOutput);
   const hasCap = Number.isFinite(cap) && cap > 0;
   const capValue = hasCap ? Math.round(cap) : null;

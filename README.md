@@ -2,7 +2,7 @@
 
 > 填一次地址和密钥，把模型接进你正在用的 AI 编程助手。
 
-ModelPort 是一个在本地运行的图形界面小工具：给它一个 **Base URL + API Key**，它会自动获取该服务下的模型，并生成 **OpenCode、MiMo Code、Pi、DeepSeek Harness** 需要的配置文件。不需要安装 npm 依赖，密钥只留在你自己的电脑上。
+ModelPort 是一个在本地运行的图形界面小工具：给它一个 **Base URL + API Key**，它会自动获取该服务下的模型，并生成 **OpenCode、MiMo Code、Pi、ZCode、DeepSeek Harness** 需要的配置文件。不需要安装 npm 依赖，密钥只留在你自己的电脑上。
 
 ## 它解决什么问题
 
@@ -11,6 +11,7 @@ ModelPort 是一个在本地运行的图形界面小工具：给它一个 **Base
 - OpenCode 用 `opencode.json(c)`；
 - MiMo Code 用 `mimocode.json(c)`；
 - Pi 用 `models.json`；
+- ZCode 用 `~/.zcode/v2/provider_config.json`；
 - DeepSeek Harness 用 `cordis.patch.yml`。
 
 同一个模型服务往往要在几个地方各填一遍，字段名、上下文写法、密钥格式还都不一样。手写容易出错，换一个服务又要全部重来。
@@ -26,9 +27,9 @@ ModelPort 把它变成一次：
 - **自动发现模型**：支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种常见协议。
 - **能力来自提供商声明**：上下文、输出、多模态、推理、工具调用等字段只采用服务实际返回的值；没声明的留空，不按模型名字瞎猜。
 - **可以手动修正**：展开模型行就能改上下文、最大输出、是否支持图片输入等，修改保存在本机。
-- **一次写入多个助手**：可以同时选中 OpenCode / MiMo Code / Pi / DeepSeek Harness，协议不兼容的组合会提前标出。
+- **一次写入多个助手**：可以同时选中 OpenCode / MiMo Code / Pi / ZCode / DeepSeek Harness，协议不兼容的组合会提前标出。
 - **写前预览 + 自动备份 + 一键恢复**：预览中的密钥会自动打码。
-- **从现有配置导入**：读取本机已有的 OpenCode / MiMo Code / Pi 配置，不用重新填 Key。
+- **从现有配置导入**：读取本机已有的 OpenCode / MiMo Code / Pi / ZCode 配置，不用重新填 Key。
 - **提供商随时可改**：名称、地址、协议、密钥都能编辑；改协议或地址后需要重新发现模型。
 - **零依赖、纯本地**：只需要 Node.js，不联网查模型目录，密钥不上传。
 
@@ -39,9 +40,14 @@ ModelPort 把它变成一次：
 | **OpenCode**（V2） | `~/.config/opencode/opencode.json(c)` | 只更新 `providers`，保留其他设置 |
 | **MiMo Code** | `~/.config/mimocode/mimocode.json(c)` | 只更新 `provider`，保留其他设置 |
 | **Pi**（1.7+） | `~/.pi/agent/models.json` | 不修改 `settings.json` |
+| **ZCode** | `~/.zcode/v2/provider_config.json` | 只新增/更新 `providerRules` 中选中的提供商及其模型 ID；不动默认模型，也不删除已有条目（含官方 zai/bigmodel） |
 | **DeepSeek Harness** | `~/.dsh/profiles/<profile>/cordis.patch.yml` | 只更新 `llm-pi-ai` 条目的 `providers` |
 
 支持的协议：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages。Gemini 等其他模型可以通过提供 OpenAI 兼容接口的网关接入。
+
+> ZCode 的密钥只支持明文写入（`access.apiKey` 是普通字符串，没有环境变量引用写法）。ModelPort 目前只为 ZCode 登记模型 ID，不写显示名与上下文/输出上限。文件不存在时 ModelPort 会直接创建；版本号不是 1 时拒绝写入，以免写坏整份配置。
+>
+> 旧版 ZCode 曾把提供商写在 `~/.zcode/cli/config.json`，该格式官方文档已不再收录，ModelPort 不再读写它。
 
 ## 快速开始
 
@@ -81,7 +87,7 @@ node src/cli.mjs --open
 
 3. **选择写入目标**：勾选你正在使用的助手。协议不兼容的目标会显示提示，不会被写入。
 
-4. **预览并应用**：检查差异，保持「写入前备份」勾选，点击「应用配置」。之后重启助手；Pi 可以执行 `/reload`，DSH 下次请求会自动读取新配置。
+4. **预览并应用**：检查差异，保持「写入前备份」勾选，点击「应用配置」。之后重启助手；Pi 可以执行 `/reload`，ZCode 约一秒内自动生效，DSH 下次请求会自动读取新配置。
 
 > ModelPort 不会替你设置默认模型。写入完成后，请在各个助手内选择要用的模型。
 
@@ -96,7 +102,9 @@ node src/cli.mjs --open
 | DSH 卡片不可选 | 确认 `~/.dsh/profiles/<profile>/cordis.patch.yml` 存在，或用「自定义配置路径」指向它。 |
 | DSH 提示缺少凭据 | DSH 只接受环境变量引用；在 DSH 设置或环境变量中提供对应变量。 |
 | 上下文明显不对 | 展开模型行手动修改；ModelPort 不会用第三方目录覆盖提供商返回的值。 |
-| 写入后不生效 | 重启智能体；Pi 可执行 `/reload`；DSH 下一次请求会读取新配置。 |
+| 写入后不生效 | 重启智能体；Pi 可执行 `/reload`；ZCode 约一秒内自动生效；DSH 下一次请求会读取新配置。 |
+| ZCode 里看不到写入的模型 | ZCode 约一秒检查一次 `provider_config.json`，文件内容有误会暂时忽略整份个人配置；可在 ZCode 的模型设置里确认提供商是否存在、是否被停用或隐藏。 |
+| ZCode 提示需要登录 | 写入的提供商密钥是明文保存的；若仍出现登录门，请在 ZCode 内完成一次登录，或把默认模型切换为写入的 `<提供商>/<模型>`。 |
 | 公司代理 | 设置 `HTTPS_PROXY`，并用 Node 24+ 的 `NODE_USE_ENV_PROXY=1` 启动。 |
 
 ## 数据与安全
@@ -129,6 +137,7 @@ ModelPort 用一份人类可读的 `~/.modelport/modelport.json` 作为唯一数
 | `PI_CODING_AGENT_DIR` | 覆盖 Pi agent 目录 |
 | `DSH_PROFILE_DIR` | 覆盖 DSH profile 目录 |
 | `DSH_PROFILE` | 选择 DSH profile（默认 `desktop`） |
+| `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` | 覆盖 ZCode 个人配置（`provider_config.json`）的位置，与 ZCode 自身的同名变量一致 |
 
 本机数据默认保存在：
 
@@ -170,7 +179,7 @@ src/
   cli.mjs                          启动入口与参数解析
   server/app.mjs                   HTTP API、静态页、会话令牌
   core/                            模型发现、配置、生成器、备份等
-  core/adapters/                   OpenCode / MiMo Code / Pi / DSH 适配器
+  core/adapters/                   OpenCode / MiMo Code / Pi / ZCode / DSH 适配器
   web/                             前端页面（原生 HTML/CSS/JS）
   resources/                       配置 JSON Schema
 test/
@@ -195,6 +204,7 @@ test/
 - OpenCode：[Providers](https://opencode.ai/docs/providers/)、[Migrate from V1](https://opencode.ai/docs/migrate-v1/)、[Models](https://opencode.ai/docs/models/)
 - MiMo Code：[配置文件](https://mimo.xiaomi.com/zh/mimocode/config-files)、[模型与提供商](https://mimo.xiaomi.com/zh/mimocode/models-provider)
 - Pi 1.7：[Models](https://pi.dev/docs/models)、[Providers](https://pi.dev/docs/providers)、[pi 仓库](https://github.com/earendil-works/pi)
+- ZCode：[文档](https://zcode.z.ai)、[配置说明](https://zcode.z.ai/docs/configuration)
 - DeepSeek Harness：[仓库](https://github.com/deepseek-ai/deepseek-harness)、`@deepseek-ai/dsh-llm-pi-ai`
 
 ## License
@@ -203,4 +213,4 @@ GPL-3.0-or-later。详见 [LICENSE](LICENSE)。
 
 ---
 
-**ModelPort** 不隶属于 OpenAI、Anthropic、OpenCode、MiMo、Pi 或 DeepSeek 项目。所有产品名和商标归其各自所有者。
+**ModelPort** 不隶属于 OpenAI、Anthropic、OpenCode、MiMo、Pi、Z.ai/ZCode 或 DeepSeek 项目。所有产品名和商标归其各自所有者。

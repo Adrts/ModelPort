@@ -61,6 +61,11 @@ export class Vault {
     return keyHint(this.keys.get(id));
   }
 
+  /** 连接可用的密钥：优先凭据库，其次连接指定的环境变量。 */
+  resolve(connection, env = process.env) {
+    return this.get(connection.id) || (connection.keyEnv ? env[connection.keyEnv] || "" : "");
+  }
+
   async set(id, key) {
     if (key) this.keys.set(id, String(key).trim());
     else this.keys.delete(id);

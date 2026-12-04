@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { adapters, getAdapter } from "./adapters/index.mjs";
-import { PROTOCOLS } from "./adapters/shared.mjs";
+import { PROTOCOLS, envVarName } from "./adapters/shared.mjs";
 import { applyOverrides } from "./enrich.mjs";
 import { applyReasoningMode, normalizeReasoningMode } from "./reasoning-mode.mjs";
 import { normalizeLimits } from "./modelport-config.mjs";
@@ -94,8 +94,13 @@ export function targetSummaries({ home, env, configPaths: paths }) {
 function sanitizeOptions(adapterId, options = {}) {
   const base = { ...defaultTargetOptions(adapterId), ...(options || {}) };
   const keyModes = keyModesFor(adapterId);
+  let keyMode = base.keyMode;
+  if (!keyModes.includes(keyMode)) {
+    // 目标不支持环境变量引用时绝不静默升级为明文：优先回退到“不写密钥”。
+    keyMode = keyMode === "env" && keyModes.includes("none") ? "none" : keyModes[0];
+  }
   return {
-    keyMode: keyModes.includes(base.keyMode) ? base.keyMode : keyModes[0],
+    keyMode,
     configPath: typeof base.configPath === "string" && base.configPath.trim() ? path.resolve(base.configPath.trim()) : null,
   };
 }
@@ -126,12 +131,8 @@ export class Planner {
       connection,
       providerId,
       models,
-      apiKey:
-        this.vault.get(connection.id) ||
-        (connection.keyEnv ? this.env[connection.keyEnv] || "" : ""),
-      envVar:
-        connection.keyEnv ||
-        `${providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "PROVIDER"}_API_KEY`,
+      apiKey: this.vault.resolve(connection, this.env),
+      envVar: envVarName({ providerId, envVar: connection.keyEnv }),
     };
   }
 

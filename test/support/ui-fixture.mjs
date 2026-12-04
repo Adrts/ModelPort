@@ -18,6 +18,8 @@ await mkdir(dataDir, { recursive: true });
 process.env.AMC_HOME = home;
 process.env.AMC_DATA_DIR = dataDir;
 process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
+// ZCode 桌面端会向子进程注入该变量；夹具必须指向临时 home，避免读到真实配置。
+process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = path.join(home, ".zcode", "v2", "provider_config.json");
 
 const mock = await startMockProvider();
 const app = await startServer({ port: Number(process.env.UI_FIXTURE_PORT || 3899), open: false });

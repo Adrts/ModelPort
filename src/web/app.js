@@ -1161,7 +1161,7 @@ async function openConfigModal() {
   }
   const modal = openModal({
     title: "内部配置",
-    subtitle: "人类可读的单一事实来源。导出时再转换成 OpenCode / MiMo Code / Pi / DeepSeek Harness 的格式。",
+    subtitle: "人类可读的单一事实来源。导出时再转换成 OpenCode / MiMo Code / Pi / ZCode / DeepSeek Harness 的格式。",
     body: `<div class="config-meta">
         <div><span>配置文件</span><code>${esc(loaded.path)}</code></div>
         <div><span>Schema</span><code>${esc(loaded.schemaPath)}</code></div>
@@ -1210,7 +1210,7 @@ async function openConfigModal() {
 async function openImportModal() {
   const modal = openModal({
     title: "导入现有配置",
-    subtitle: "从本机已有的 OpenCode / MiMo Code / Pi 配置中读取提供商与模型。不会修改原文件。",
+    subtitle: "从本机已有的 OpenCode / MiMo Code / Pi / ZCode 配置中读取提供商与模型。不会修改原文件。",
     body: `<div class="empty-mini">正在扫描本机配置…</div>`,
     wide: true,
   });

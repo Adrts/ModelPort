@@ -180,6 +180,29 @@ test("updateDshProviders renders reasoningEfforts: false", () => {
   assert.match(result, /reasoningEfforts: false/);
 });
 
+test("updateDshProviders omits capacities the provider did not declare", () => {
+  const result = updateDshProviders("", [
+    {
+      id: "p1",
+      displayName: "P1",
+      api: "openai-completions",
+      baseURL: "https://p1/v1",
+      models: [{ id: "m1", reasoningEfforts: false }],
+    },
+  ]);
+  // `undefined` 在 YAML 里是字符串，会让 DSH 判定 maxTokens/contextWindow 不是正整数。
+  assert.doesNotMatch(result, /undefined/);
+  assert.doesNotMatch(result, /contextWindow:/);
+  assert.doesNotMatch(result, /maxTokens:/);
+});
+
+test("resolveModelLimits keeps capacities as positive integers", () => {
+  const applied = resolveModelLimits({ contextWindow: 128000.7, maxOutput: 32000.4 }, {});
+  assert.equal(applied.rawContext, 128001);
+  assert.equal(applied.rawOutput, 32000);
+  assert.equal(applied.maxOutput, 32000);
+});
+
 test("yamlScalar quotes unsafe strings", () => {
   assert.equal(yamlScalar("openai-completions"), "openai-completions");
   assert.equal(yamlScalar("Model: Pro"), '"Model: Pro"');
