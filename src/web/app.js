@@ -2,7 +2,7 @@
 import { capabilityBadges } from "./cap-badges.mjs";
 
 const TOKEN = String(window.__AMC_TOKEN__ || "");
-const VERSION = String(window.__AMC_VERSION__ || "0.1.0");
+const VERSION = String(window.__AMC_VERSION__ || "0.1.1");
 const STORAGE_KEY = "modelport.targets.v1";
 const THEME_KEY = "modelport.theme";
 const REASONING_MODE_KEY = "modelport.reasoning-mode.v1";
