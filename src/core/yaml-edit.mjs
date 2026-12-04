@@ -162,7 +162,3 @@ export function updateDshProviders(text, providers) {
   lines.splice(blockStart, blockEnd - blockStart, ...rendered);
   return `${lines.join("\n").replace(/\n+$/, "")}\n`;
 }
-
-export function dshPluginName() {
-  return PLUGIN_NAME;
-}

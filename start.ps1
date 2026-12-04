@@ -19,7 +19,6 @@ Set-Location -LiteralPath $dir
 
 $portText = "3789"
 $open = $true
-$offline = $false
 $showHelp = $false
 
 # ---------- parse arguments ----------
@@ -33,7 +32,6 @@ while ($i -lt $args.Count) {
     }
     elseif ($arg -eq "--open")    { $open = $true;  $i += 1 }
     elseif ($arg -eq "--no-open") { $open = $false; $i += 1 }
-    elseif ($arg -eq "--offline") { $offline = $true; $i += 1 }
     elseif ($arg -eq "-h" -or $arg -eq "--help") { $showHelp = $true; $i += 1 }
     else {
         Write-Host "[ModelPort] Ignoring unknown argument: $arg"
@@ -52,7 +50,6 @@ function Show-Usage {
     Write-Host "  --port <n>    Port to listen on (default 3789, auto-scans forward if busy)"
     Write-Host "  --open        Open the browser after startup (default)"
     Write-Host "  --no-open     Start without opening the browser"
-    Write-Host "  --offline     Skip online requests"
     Write-Host "  -h, --help    Show this help"
     Write-Host ""
 }
@@ -114,7 +111,6 @@ if ($major -lt 20) {
 # ---------- run ----------
 $nodeArgs = @("src/cli.mjs", "--port", $port)
 if ($open)    { $nodeArgs += "--open" }
-if ($offline) { $nodeArgs += "--offline" }
 
 Write-Host ""
 Write-Host "[ModelPort] Node.js v$full"

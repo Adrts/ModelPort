@@ -11,7 +11,6 @@ cd "$DIR" || exit 1
 
 port_text=3789
 open=1
-offline=0
 show_help=0
 
 usage() {
@@ -25,7 +24,6 @@ usage() {
     echo "  --port <n>    Port to listen on (default 3789, auto-scans forward if busy)"
     echo "  --open        Open the browser after startup (default)"
     echo "  --no-open     Start without opening the browser"
-    echo "  --offline     Skip online requests"
     echo "  -h, --help    Show this help"
     echo ""
 }
@@ -54,7 +52,6 @@ while [ "$#" -gt 0 ]; do
             ;;
         --open)    open=1; shift ;;
         --no-open) open=0; shift ;;
-        --offline) offline=1; shift ;;
         -h|--help) show_help=1; shift ;;
         *)
             echo "[ModelPort] Ignoring unknown argument: $1"
@@ -114,7 +111,6 @@ fi
 # ---------- run ----------
 set -- src/cli.mjs --port "$port_text"
 if [ "$open" -eq 1 ]; then set -- "$@" --open; fi
-if [ "$offline" -eq 1 ]; then set -- "$@" --offline; fi
 
 echo ""
 echo "[ModelPort] Node.js v$node_full"

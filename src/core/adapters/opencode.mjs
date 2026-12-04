@@ -70,7 +70,6 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
       }
     }
     models[key] = next;
-    entry.modelKeys.set(model.id, key);
   }
   if (cappedCount) {
     warnings.add(
@@ -124,7 +123,6 @@ export const opencodeAdapter = {
 
     for (const entry of ctx.entries) {
       entry.existingProvider = doc.providers[entry.providerId] || {};
-      entry.modelKeys = new Map();
       doc.providers[entry.providerId] = buildProvider(entry, ctx.options, ctx.includeCosts, ctx.limits, warnings);
     }
 

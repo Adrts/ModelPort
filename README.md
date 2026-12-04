@@ -122,7 +122,6 @@ ModelPort 用一份人类可读的 `~/.modelport/modelport.json` 作为唯一数
 | `--port 3789` / `AMC_PORT` | 指定端口；被占用时自动向后寻找 |
 | `--open` / `AMC_OPEN=1` | 启动后打开浏览器（默认行为） |
 | `--no-open` | 启动后不打开浏览器 |
-| `--offline` / `AMC_OFFLINE=1` | 兼容旧启动脚本保留，当前无实际效果 |
 | `AMC_HOME` | 覆盖“用户主目录”，主要用于测试 |
 | `AMC_DATA_DIR` | 覆盖 ModelPort 数据目录 |
 | `XDG_CONFIG_HOME` | 覆盖 OpenCode / MiMo Code 配置根 |

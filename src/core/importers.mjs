@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { enrichModel } from "./enrich.mjs";
-import { configPaths, isPathInside } from "./paths.mjs";
+import { configPaths } from "./paths.mjs";
 import { parseJsonc } from "./util.mjs";
 
 function readOptional(file) {
@@ -269,20 +269,4 @@ export function scanExistingConfigs({ home, env }) {
   }
 
   return { candidates: candidates.map((c) => ({ ...c, models: enrichCandidateModels(c) })), warnings };
-}
-
-export function candidateToConnection(candidate) {
-  return {
-    label: candidate.label,
-    providerId: candidate.providerId,
-    protocol: candidate.protocol,
-    baseUrl: candidate.baseUrl,
-    keyEnv: candidate.keyEnv,
-    headers: candidate.headers || {},
-    source: candidate.source,
-  };
-}
-
-export function isCandidateInsideHome(candidate, home) {
-  return isPathInside(candidate.sourcePath, home);
 }

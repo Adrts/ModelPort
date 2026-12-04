@@ -54,6 +54,21 @@ export async function startMockProvider() {
       return json(200, { data: Array.from({ length: 5001 }, (_, index) => ({ id: `many-${index}` })) });
     }
 
+    if (path === "/weird/v1/models") {
+      if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
+      // Handcrafted body on purpose: 1e400 parses to Infinity, 1e300 is finite
+      // but beyond the Date range — both used to crash .toISOString().
+      const text =
+        '{"data":[' +
+        '{"id":"weird-inf","created":1e400},' +
+        '{"id":"weird-huge","created":1e300},' +
+        '{"id":"weird-ok","created":1735689600}' +
+        "]}";
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
+      res.end(text);
+      return;
+    }
+
     if (path === "/v1/chat/completions") {
       if (req.headers.authorization !== "Bearer test-key") return json(401, { error: { message: "bad key" } });
       const model = body?.model || "";

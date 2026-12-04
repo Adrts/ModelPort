@@ -177,7 +177,7 @@ function connectionMatches(connection, candidate) {
   );
 }
 
-async function staticFile(res, file, contentType, { noStore = false } = {}) {
+async function staticFile(res, file, contentType) {
   try {
     const info = await stat(file);
     if (!info.isFile()) throw Object.assign(new Error("not found"), { code: "ENOENT" });
@@ -185,7 +185,7 @@ async function staticFile(res, file, contentType, { noStore = false } = {}) {
     res.writeHead(200, {
       "content-type": contentType,
       "content-length": body.length,
-      "cache-control": noStore ? "no-store" : "no-cache",
+      "cache-control": "no-cache",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "content-security-policy": "frame-ancestors 'none'",
@@ -231,6 +231,17 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
     }
   }
 
+  /** 连接 id 变更时同步迁移 vault 密钥与模型选区；state 是共享引用，mutate 内外均可调用。 */
+  async function migrateConnectionId(oldId, newId) {
+    if (!oldId || !newId || oldId === newId) return;
+    await moveVaultKey(oldId, newId);
+    const selection = store.get().preferences.selection || {};
+    if (selection[oldId]) {
+      selection[newId] = selection[oldId];
+      delete selection[oldId];
+    }
+  }
+
   async function applyLoadedConfig(config, { write = false } = {}) {
     const hydrated = stateFromConfig(config);
     const previous = store.get().connections;
@@ -255,14 +266,7 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
     for (const connection of state.connections) {
       const newId = connection.providerId || connection.id;
       if (!newId || newId === connection.id) continue;
-      await moveVaultKey(connection.id, newId);
-      if (state.preferences.selection?.[connection.id]) {
-        state.preferences.selection[newId] = state.preferences.selection[connection.id];
-        delete state.preferences.selection[connection.id];
-      }
-      if (state.preferences.defaultModel?.provider === connection.id) {
-        state.preferences.defaultModel.provider = newId;
-      }
+      await migrateConnectionId(connection.id, newId);
       connection.id = newId;
     }
     await store.save();
@@ -459,7 +463,7 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
             input.baseUrl !== connection.baseUrl ||
             input.discoverPath !== connection.discoverPath;
           const newId = providerId;
-          if (newId !== connection.id) await moveVaultKey(connection.id, newId);
+          await migrateConnectionId(connection.id, newId);
           await store.mutate((state) => {
             const item = state.connections.find((c) => c.id === connection.id);
             Object.assign(item, {
@@ -473,13 +477,6 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
               keyEnv: input.keyEnv,
               updatedAt: nowIso(),
             });
-            if (newId !== connection.id) {
-              const selection = state.preferences.selection || {};
-              if (selection[connection.id]) {
-                selection[newId] = selection[connection.id];
-                delete selection[connection.id];
-              }
-            }
             if (endpointChanged) {
               item.models = [];
               item.lastDiscovery = null;
@@ -582,13 +579,6 @@ export async function startServer({ port = 3789, open = false, host = "127.0.0.1
           backup: body.backup !== false,
         });
         json(res, 200, result);
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/export") {
-        const body = await readBody(req);
-        const exported = planner.exportPlan(body.planId);
-        json(res, 200, exported);
         return;
       }
 

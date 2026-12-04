@@ -16,7 +16,7 @@ import { normalizeLimits } from "./modelport-config.mjs";
 import { configPaths, isPathInside, validateConfigPath } from "./paths.mjs";
 import { allowedBasenames, defaultTargetOptions, keyModesFor } from "./targets.mjs";
 import { unifiedDiff } from "./diff.mjs";
-import { maskSecretText, nowIso, slugify, UserError, writeFileAtomic } from "./util.mjs";
+import { maskSecretText, nowIso, UserError, writeFileAtomic } from "./util.mjs";
 
 const PLAN_TTL_MS = 30 * 60 * 1000;
 
@@ -168,6 +168,7 @@ export class Planner {
 
   async createPlan(body) {
     const { entries } = this.validateSelections(body);
+    const reasoningMode = normalizeReasoningMode(body.reasoningMode);
     const requestedTargets = Array.isArray(body.targets) ? body.targets : [];
     if (!requestedTargets.length) throw new UserError("请选择至少一个目标智能体。", { code: "no_targets" });
     const limits = normalizeLimits(body.limits !== undefined ? body.limits : this.store.get().preferences?.limits);
@@ -186,7 +187,6 @@ export class Planner {
         continue;
       }
       const options = sanitizeOptions(adapter.id, requested.options);
-      const reasoningMode = normalizeReasoningMode(body.reasoningMode);
       try {
         if (options.configPath) {
           options.configPath = await validateConfigPath(
@@ -444,7 +444,6 @@ export class Planner {
 
   #pruneBackupFiles() {
     const records = this.store.get().backups;
-    const keep = new Set(records.slice(-200).map((r) => r.backupPath));
     const root = path.join(this.dataDir, "backups");
     if (!existsSync(root)) return;
     for (const dir of readdirSync(root)) {
@@ -468,7 +467,6 @@ export class Planner {
         /* ignore */
       }
     }
-    void keep;
   }
 
   async restoreBackup(backupId) {
@@ -533,18 +531,4 @@ export class Planner {
     });
     return { removed: records.length };
   }
-
-  exportPlan(planId) {
-    const plan = this.getPlan(planId);
-    return {
-      generatedAt: nowIso(),
-      files: plan.files.map((f) => ({
-        path: f.path,
-        displayPath: f.displayPath,
-        content: f.content,
-      })),
-    };
-  }
 }
-
-export { whichSync, displayPath, slugify };
