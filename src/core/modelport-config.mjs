@@ -5,7 +5,7 @@ import { prettyModelName } from "./heuristics.mjs";
 import { clampInt, normalizeBaseUrl, nowIso, parseJsonc, slugify, UserError, writeFileAtomic } from "./util.mjs";
 import { defaultAgentOptions, PROTOCOL_VALUES, TARGET_IDS } from "./targets.mjs";
 
-export const CONFIG_VERSION = 1;
+export const CONFIG_VERSION = 2;
 export const CONFIG_FILENAME = "modelport.json";
 export const SCHEMA_FILENAME = "modelport.schema.json";
 export const CONFIG_SCHEMA_REF = `./${SCHEMA_FILENAME}`;
@@ -62,24 +62,21 @@ export function normalizeAgentOptions(input = {}, warnings = []) {
   return out;
 }
 
-const CAPABILITY_FIELDS = ["contextWindow", "maxOutput", "vision", "reasoning", "tools"];
+const LIMIT_FIELDS = ["contextWindow", "maxOutput"];
+const CAPABILITY_FIELDS = [
+  "vision",
+  "video",
+  "pdf",
+  "reasoning",
+  "tools",
+  "structuredOutput",
+  "webSearch",
+  "midConversationSystem",
+];
 const SOURCE_VALUES = ["provider", "manual", "config"];
 
-function provenanceFromModel(model) {
-  const sources = {};
-  const confidence = {};
-  for (const key of CAPABILITY_FIELDS) {
-    if (model[key] == null) continue;
-    const source = model.sources?.[key];
-    if (source === "manual") sources[key] = "config";
-    else if (SOURCE_VALUES.includes(source)) sources[key] = source;
-    if (["high", "low"].includes(model.confidence?.[key])) confidence[key] = model.confidence[key];
-  }
-  const provenance = {};
-  if (Object.keys(sources).length) provenance.sources = sources;
-  if (Object.keys(confidence).length) provenance.confidence = confidence;
-  if (typeof model.nativeVision === "boolean") provenance.nativeVision = model.nativeVision;
-  return provenance;
+function asObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
 function normalizeModel(raw, providerId, warnings) {
@@ -92,39 +89,63 @@ function normalizeModel(raw, providerId, warnings) {
     warnings.push(`${providerId}: 模型缺少 id，已跳过。`);
     return null;
   }
-  const name = String(raw.name ?? raw.displayName ?? "").trim() || prettyModelName(id);
+  const name = String(raw.name ?? "").trim() || prettyModelName(id);
   const contextWindow = clampInt(
-    raw.contextWindow ?? raw.context ?? raw.limit?.context,
+    raw.contextWindow,
     { min: 1000, max: 20_000_000, fallback: null },
   );
-  const maxOutput = clampInt(
-    raw.maxOutput ?? raw.maxTokens ?? raw.limit?.output,
+  const output = clampInt(
+    raw.maxOutput,
     { min: 128, max: 20_000_000, fallback: null },
   );
-  const vision = typeof raw.vision === "boolean"
-    ? raw.vision
-    : typeof raw.attachment === "boolean"
-      ? raw.attachment
-      : Array.isArray(raw.input)
-        ? raw.input.includes("image")
-        : null;
-  const reasoning = typeof raw.reasoning === "boolean" ? raw.reasoning : null;
-  const tools = typeof raw.tools === "boolean" ? raw.tools : null;
+  const maxOutput = contextWindow !== null && output !== null
+    ? Math.min(output, Math.max(1024, Math.floor(contextWindow / 2)))
+    : output;
+
+  const caps = asObject(raw.capabilities);
+  const capabilities = {};
+  for (const key of CAPABILITY_FIELDS) {
+    if (typeof caps[key] === "boolean") capabilities[key] = caps[key];
+  }
+
+  const modalities = (() => {
+    const source = asObject(raw.modalities);
+    const input = Array.isArray(source.input)
+      ? [...new Set(source.input.filter((x) => typeof x === "string"))]
+      : null;
+    const outputModalities = Array.isArray(source.output)
+      ? [...new Set(source.output.filter((x) => typeof x === "string"))]
+      : null;
+    return input || outputModalities
+      ? { ...(input ? { input } : {}), ...(outputModalities ? { output: outputModalities } : {}) }
+      : null;
+  })();
   const reasoningEfforts = Array.isArray(raw.reasoningEfforts)
     ? [...new Set(raw.reasoningEfforts.filter((x) => typeof x === "string"))]
     : [];
+
+  const provenance = {};
+  const prov = asObject(raw.provenance);
+  for (const key of LIMIT_FIELDS) {
+    if (SOURCE_VALUES.includes(prov[key])) provenance[key] = prov[key];
+  }
+  const provCaps = asObject(prov.capabilities);
+  const capProvenance = {};
+  for (const key of CAPABILITY_FIELDS) {
+    if (SOURCE_VALUES.includes(provCaps[key])) capProvenance[key] = provCaps[key];
+  }
+  if (Object.keys(capProvenance).length) provenance.capabilities = capProvenance;
+
   return {
     id,
     name,
-    contextWindow,
-    maxOutput: contextWindow !== null && maxOutput !== null
-      ? Math.min(maxOutput, Math.max(1024, Math.floor(contextWindow / 2)))
-      : maxOutput,
-    vision,
-    reasoning,
-    tools,
+    ...(contextWindow !== null ? { contextWindow } : {}),
+    ...(maxOutput !== null ? { maxOutput } : {}),
+    ...(Object.keys(capabilities).length ? { capabilities } : {}),
+    ...(modalities ? { modalities } : {}),
     ...(reasoningEfforts.length ? { reasoningEfforts } : {}),
-    ...provenanceFromModel(raw),
+    ...(typeof raw.nativeVision === "boolean" ? { nativeVision: raw.nativeVision } : {}),
+    ...(Object.keys(provenance).length ? { provenance } : {}),
   };
 }
 
@@ -275,18 +296,33 @@ export function configFromState(state) {
     for (const raw of connection.models || []) {
       if (raw.type && raw.type !== "chat") continue;
       const model = applyOverrides(raw, connection.overrides?.[raw.id]);
+      const capabilities = {};
+      for (const key of CAPABILITY_FIELDS) {
+        if (typeof model[key] === "boolean") capabilities[key] = model[key];
+      }
+      const provenance = {};
+      for (const key of LIMIT_FIELDS) {
+        const source = model.sources?.[key];
+        if (source === "manual" || source === "config") provenance[key] = source;
+      }
+      const capProvenance = {};
+      for (const key of CAPABILITY_FIELDS) {
+        const source = model.sources?.[key];
+        if (source === "manual" || source === "config") capProvenance[key] = source;
+      }
+      if (Object.keys(capProvenance).length) provenance.capabilities = capProvenance;
       models.push({
         id: model.id,
         name: model.displayName || prettyModelName(model.id),
-        contextWindow: model.contextWindow ?? null,
-        maxOutput: model.maxOutput ?? null,
-        vision: typeof model.vision === "boolean" ? model.vision : null,
-        reasoning: typeof model.reasoning === "boolean" ? model.reasoning : null,
-        tools: typeof model.tools === "boolean" ? model.tools : null,
+        ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}),
+        ...(model.maxOutput != null ? { maxOutput: model.maxOutput } : {}),
+        ...(Object.keys(capabilities).length ? { capabilities } : {}),
+        ...(model.modalities ? { modalities: model.modalities } : {}),
         ...(Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length
           ? { reasoningEfforts: model.reasoningEfforts }
           : {}),
-        ...provenanceFromModel(model),
+        ...(typeof model.nativeVision === "boolean" ? { nativeVision: model.nativeVision } : {}),
+        ...(Object.keys(provenance).length ? { provenance } : {}),
       });
     }
     providers.push({
@@ -323,31 +359,43 @@ export function stateFromConfig(config) {
   const now = nowIso();
   const connections = normalized.providers.map((provider) => {
     const models = provider.models.map((model) => {
-      const sources = Object.fromEntries(
-        CAPABILITY_FIELDS.map((key) => {
-          const source = model.sources?.[key];
-          return [key, SOURCE_VALUES.includes(source) ? source : model[key] == null ? null : "config"];
-        }).filter(([, source]) => source !== null),
-      );
-      const confidence = Object.fromEntries(
-        CAPABILITY_FIELDS.map((key) => [key, model.confidence?.[key] || (model[key] == null ? null : "high")]).filter(
-          ([, value]) => value !== null,
-        ),
-      );
+      const caps = asObject(model.capabilities);
+      const prov = asObject(model.provenance);
+      const provCaps = asObject(prov.capabilities);
+      const sources = {};
+      const confidence = {};
+      const mark = (key, hasValue, source) => {
+        if (!hasValue) return;
+        sources[key] = SOURCE_VALUES.includes(source) ? source : "provider";
+        confidence[key] = "high";
+      };
+      mark("contextWindow", model.contextWindow != null, prov.contextWindow);
+      mark("maxOutput", model.maxOutput != null, prov.maxOutput);
+      for (const key of CAPABILITY_FIELDS) {
+        mark(key, typeof caps[key] === "boolean", provCaps[key]);
+      }
       const estimated = [];
       return {
         id: model.id,
-        displayName: model.name,
+        displayName: model.name || prettyModelName(model.id),
         displayNameSource: "config",
         type: "chat",
         canonicalId: model.id,
         contextWindow: model.contextWindow ?? null,
         maxOutput: model.maxOutput ?? null,
-        vision: typeof model.vision === "boolean" ? model.vision : null,
-        nativeVision: typeof model.nativeVision === "boolean" ? model.nativeVision : typeof model.vision === "boolean" ? model.vision : null,
-        reasoning: typeof model.reasoning === "boolean" ? model.reasoning : null,
+        vision: typeof caps.vision === "boolean" ? caps.vision : null,
+        nativeVision: typeof model.nativeVision === "boolean"
+          ? model.nativeVision
+          : typeof caps.vision === "boolean"
+            ? caps.vision
+            : null,
+        reasoning: typeof caps.reasoning === "boolean" ? caps.reasoning : null,
         reasoningEfforts: model.reasoningEfforts || [],
-        tools: typeof model.tools === "boolean" ? model.tools : null,
+        tools: typeof caps.tools === "boolean" ? caps.tools : null,
+        structuredOutput: typeof caps.structuredOutput === "boolean" ? caps.structuredOutput : null,
+        webSearch: typeof caps.webSearch === "boolean" ? caps.webSearch : null,
+        midConversationSystem:
+          typeof caps.midConversationSystem === "boolean" ? caps.midConversationSystem : null,
         temperature: true,
         modalities: model.modalities || null,
         cost: null,
@@ -358,7 +406,7 @@ export function stateFromConfig(config) {
         confidence,
         estimated,
         warnings: [],
-        hasOverrides: false,
+        hasOverrides: Object.values(sources).includes("manual"),
       };
     });
     return {

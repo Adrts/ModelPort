@@ -12,7 +12,7 @@
       "description": "指向同目录的 modelport.schema.json"
     },
     "version": {
-      "const": 1
+      "const": 2
     },
     "providers": {
       "type": "array",
@@ -46,6 +46,9 @@
           "$ref": "#/$defs/agentOptions"
         },
         "pi": {
+          "$ref": "#/$defs/agentOptions"
+        },
+        "zcode": {
           "$ref": "#/$defs/agentOptions"
         },
         "dsh": {
@@ -116,61 +119,104 @@
           "description": "外显名称。"
         },
         "contextWindow": {
-          "type": ["integer", "null"],
+          "type": "integer",
           "minimum": 1000,
-          "description": "上下文长度（tokens）；提供商未声明时为 null。"
+          "maximum": 20000000,
+          "description": "上下文长度（tokens）；提供商未声明时省略。"
         },
         "maxOutput": {
-          "type": ["integer", "null"],
+          "type": "integer",
           "minimum": 128,
-          "description": "最大输出 tokens；提供商未声明时为 null。"
+          "maximum": 20000000,
+          "description": "最大输出 tokens；提供商未声明时省略。"
         },
-        "vision": {
-          "type": ["boolean", "null"],
-          "description": "是否接受图片输入；提供商未声明时为 null。"
+        "capabilities": {
+          "type": "object",
+          "description": "提供商声明或用户覆盖的能力；未知项省略。",
+          "additionalProperties": false,
+          "properties": {
+            "vision": {
+              "type": "boolean",
+              "description": "是否接受图片输入。"
+            },
+            "video": {
+              "type": "boolean",
+              "description": "是否接受视频输入。"
+            },
+            "pdf": {
+              "type": "boolean",
+              "description": "是否直接接受 PDF/文件输入。"
+            },
+            "reasoning": {
+              "type": "boolean",
+              "description": "是否支持推理/思考。"
+            },
+            "tools": {
+              "type": "boolean",
+              "description": "是否支持工具调用。"
+            },
+            "structuredOutput": {
+              "type": "boolean",
+              "description": "是否支持 JSON Schema 结构化输出。"
+            },
+            "webSearch": {
+              "type": "boolean",
+              "description": "是否支持原生联网搜索。"
+            },
+            "midConversationSystem": {
+              "type": "boolean",
+              "description": "是否支持对话中途插入系统消息；提供商通常不声明，一般由手动设置。"
+            }
+          }
         },
-        "reasoning": {
-          "type": ["boolean", "null"],
-          "description": "是否支持推理/思考；提供商未声明时为 null。"
-        },
-        "tools": {
-          "type": ["boolean", "null"],
-          "description": "是否支持工具调用；提供商未声明时为 null。"
+        "modalities": {
+          "type": "object",
+          "description": "提供商声明的输入/输出模态（text、image、video、file 等）；未知时省略。",
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "output": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
         },
         "reasoningEfforts": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "可选的推理强度枚举。"
+          "description": "可选的推理强度枚举；未知时省略。"
         },
-        "sources": {
+        "nativeVision": {
+          "type": "boolean",
+          "description": "提供商是否原生声明多模态；用于区分“用户手动关闭”与“未声明”。"
+        },
+        "provenance": {
           "type": "object",
-          "description": "每个能力值的来源；由 ModelPort 维护，用于正确显示能力来源。",
+          "description": "非提供商来源标记；未列出的字段视为 provider。",
           "additionalProperties": false,
           "properties": {
             "contextWindow": { "type": "string", "enum": ["provider", "manual", "config"] },
             "maxOutput": { "type": "string", "enum": ["provider", "manual", "config"] },
-            "vision": { "type": "string", "enum": ["provider", "manual", "config"] },
-            "reasoning": { "type": "string", "enum": ["provider", "manual", "config"] },
-            "tools": { "type": "string", "enum": ["provider", "manual", "config"] }
+            "capabilities": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "vision": { "type": "string", "enum": ["provider", "manual", "config"] },
+                "video": { "type": "string", "enum": ["provider", "manual", "config"] },
+                "pdf": { "type": "string", "enum": ["provider", "manual", "config"] },
+                "reasoning": { "type": "string", "enum": ["provider", "manual", "config"] },
+                "tools": { "type": "string", "enum": ["provider", "manual", "config"] },
+                "structuredOutput": { "type": "string", "enum": ["provider", "manual", "config"] },
+                "webSearch": { "type": "string", "enum": ["provider", "manual", "config"] },
+                "midConversationSystem": { "type": "string", "enum": ["provider", "manual", "config"] }
+              }
+            }
           }
-        },
-        "confidence": {
-          "type": "object",
-          "description": "每个能力值的置信度；由 ModelPort 维护。",
-          "additionalProperties": false,
-          "properties": {
-            "contextWindow": { "type": "string", "enum": ["high", "low"] },
-            "maxOutput": { "type": "string", "enum": ["high", "low"] },
-            "vision": { "type": "string", "enum": ["high", "low"] },
-            "reasoning": { "type": "string", "enum": ["high", "low"] },
-            "tools": { "type": "string", "enum": ["high", "low"] }
-          }
-        },
-        "nativeVision": {
-          "type": ["boolean", "null"],
-          "description": "提供商是否原生声明多模态；由 ModelPort 维护。"
         }
       }
     },

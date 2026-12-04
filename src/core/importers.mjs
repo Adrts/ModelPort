@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { enrichModel } from "./enrich.mjs";
+import { ZCODE_RESERVED_PROVIDER_ID } from "./adapters/shared.mjs";
 import { configPaths } from "./paths.mjs";
 import { parseJsonc } from "./util.mjs";
 
@@ -69,6 +70,14 @@ function rawFromPiModel(model) {
     tools: undefined,
     modalities: Array.isArray(model.input) ? { input: model.input, output: ["text"] } : undefined,
   };
+}
+
+function protocolFromZcodeApiType(type = "") {
+  const value = String(type).toLowerCase();
+  if (value === "anthropic-messages") return "anthropic";
+  if (value === "openai-responses") return "openai-responses";
+  // openai-chat-completions 是 ZCode 的默认类型。
+  return "openai-chat";
 }
 
 function candidateId(source, sourcePath, providerKey) {
@@ -266,6 +275,47 @@ export function scanExistingConfigs({ home, env }) {
     }
   } catch (error) {
     warnings.push(`读取 Pi 配置失败：${error.message}`);
+  }
+
+  // -------- zcode（个人配置 provider_config.json 的 providerRules） --------
+  try {
+    const file = paths.zcode.config;
+    if (existsSync(file)) {
+      const parsed = parseJsonc(readOptional(file) || "", { label: file }).value || {};
+      const rules = parsed?.config?.providerConfigRules?.providerRules;
+      if (Array.isArray(rules)) {
+        for (const rule of rules) {
+          if (!rule || typeof rule !== "object") continue;
+          const providerId = typeof rule.providerId === "string" ? rule.providerId.trim() : "";
+          // 与 ZCode 自身一致：只认个人自定义提供商，跳过内置模板与登录账号。
+          if (!providerId || ZCODE_RESERVED_PROVIDER_ID.test(providerId)) continue;
+          if (rule.config?.group && rule.config.group !== "standard-personal") continue;
+          const api = rule.config?.api && typeof rule.config.api === "object" ? rule.config.api : {};
+          if (!api.baseUrl) continue;
+          const access = rule.config?.access && typeof rule.config.access === "object" ? rule.config.access : {};
+          if (access.type && access.type !== "api-key") continue;
+          const modelIds = Array.isArray(rule.config?.personalModelIds)
+            ? rule.config.personalModelIds.filter((id) => typeof id === "string" && id.trim())
+            : [];
+          candidates.push(
+            makeCandidate({
+              source: "zcode",
+              sourcePath: file,
+              providerKey: providerId,
+              label: rule.providerName || providerId,
+              providerId,
+              protocol: protocolFromZcodeApiType(api.type),
+              baseUrl: api.baseUrl,
+              keyInfo: resolveKey(access.apiKey, env),
+              rawModels: modelIds.map((id) => ({ id, displayName: null })),
+              headers: api.headers,
+            }),
+          );
+        }
+      }
+    }
+  } catch (error) {
+    warnings.push(`读取 ZCode 配置失败：${error.message}`);
   }
 
   return { candidates: candidates.map((c) => ({ ...c, models: enrichCandidateModels(c) })), warnings };

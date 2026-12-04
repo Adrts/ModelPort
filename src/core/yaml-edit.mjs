@@ -52,8 +52,14 @@ function renderProviderBlock(provider, indent) {
   for (const model of provider.models) {
     lines.push(`${child}  - id: ${yamlScalar(model.id)}`);
     if (model.name) lines.push(`${child}    name: ${yamlScalar(model.name)}`);
-    lines.push(`${child}    contextWindow: ${model.contextWindow}`);
-    lines.push(`${child}    maxTokens: ${model.maxTokens}`);
+    // DSH 把这些字段当作可选容量：省略时回退到路由默认值，但写成
+    // `undefined` 会变成字符串 "undefined" 并让整条 provider 校验失败。
+    if (Number.isInteger(model.contextWindow) && model.contextWindow > 0) {
+      lines.push(`${child}    contextWindow: ${model.contextWindow}`);
+    }
+    if (Number.isInteger(model.maxTokens) && model.maxTokens > 0) {
+      lines.push(`${child}    maxTokens: ${model.maxTokens}`);
+    }
     if (Array.isArray(model.input) && model.input.length && !(model.input.length === 1 && model.input[0] === "text")) {
       lines.push(`${child}    input:`);
       for (const modality of model.input) lines.push(`${child}      - ${yamlScalar(modality)}`);

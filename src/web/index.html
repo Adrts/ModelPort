@@ -55,7 +55,7 @@
           </button>
           <button class="step" data-step="targets" data-step-index="3">
             <span class="step-index">03</span>
-            <span class="step-copy"><b>选择目标</b><small>OpenCode / MiMo / Pi / DSH</small></span>
+            <span class="step-copy"><b>选择目标</b><small>OpenCode / MiMo / Pi / ZCode / DSH</small></span>
             <span class="step-state" data-step-state="targets"></span>
           </button>
           <button class="step" data-step="review" data-step-index="4">
@@ -67,7 +67,7 @@
 
         <div class="rail-bottom">
           <div class="rail-foot">
-            <span class="version" id="versionLabel">v0.1.1</span>
+            <span class="version" id="versionLabel">v0.1.2</span>
             <button class="icon-btn" id="themeToggle" title="切换主题" aria-label="切换主题"><svg class="icon"><use href="#i-moon"></use></svg></button>
           </div>
         </div>
@@ -211,8 +211,12 @@
                 <div class="filter-chips" id="modelFilters">
                   <button class="chip filter active" data-filter="all">全部</button>
                   <button class="chip filter" data-filter="vision">多模态</button>
+                  <button class="chip filter" data-filter="video">视频</button>
+                  <button class="chip filter" data-filter="pdf">文件</button>
                   <button class="chip filter" data-filter="reasoning">推理</button>
                   <button class="chip filter" data-filter="tools">工具</button>
+                  <button class="chip filter" data-filter="structured">结构化</button>
+                  <button class="chip filter" data-filter="web">联网</button>
                   <button class="chip filter" data-filter="missing">未声明</button>
                 </div>
                 <select id="modelSort" class="select" aria-label="排序">
@@ -258,14 +262,14 @@
                 <label class="limit-field">
                   <span>最大输出上限</span>
                   <input id="maxOutputLimit" class="input mono" type="number" min="0" max="20000000" step="1024" placeholder="0" />
-                  <small>0 = 不限制；未声明输出的模型按此上限写入，自身输出更小时保留自身值。</small>
                 </label>
                 <div class="limit-field">
                   <span>推理能力</span>
                   <div class="diff-toggle" id="reasoningModeControl"></div>
-                  <small>全开 / 全不开只影响本次导出，不改动模型原始元数据与逐模型覆盖项。</small>
                 </div>
+                <div class="capability-slots" id="capabilityModeControls"></div>
               </div>
+              <p class="limits-note">0 = 输出不限制；能力调整只影响本次导出，不改动模型原始元数据与逐模型覆盖项。</p>
             </div>
             <div class="target-grid" id="targetGrid"></div>
 
