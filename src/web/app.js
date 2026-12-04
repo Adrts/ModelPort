@@ -2,7 +2,7 @@
 import { capabilityBadges } from "./cap-badges.mjs";
 
 const TOKEN = String(window.__AMC_TOKEN__ || "");
-const VERSION = String(window.__AMC_VERSION__ || "0.1.0");
+const VERSION = String(window.__AMC_VERSION__ || "0.1.1");
 const STORAGE_KEY = "modelport.targets.v1";
 const THEME_KEY = "modelport.theme";
 const REASONING_MODE_KEY = "modelport.reasoning-mode.v1";
@@ -221,7 +221,7 @@ function optionsFor(targetId) {
 function normalizeUiLimits(input = state.limits) {
   const maxOutput = Number(input?.maxOutput);
   return {
-    maxOutput: Number.isFinite(maxOutput) && maxOutput > 0 ? Math.round(maxOutput) : 0,
+    maxOutput: Number.isFinite(maxOutput) && maxOutput > 0 ? Math.min(Math.round(maxOutput), 20_000_000) : 0,
     contextMode: input?.contextMode === "window" ? "window" : "input",
     contextIncludesOutput: input?.contextIncludesOutput !== false,
   };
@@ -419,7 +419,7 @@ function renderConnect() {
 
   const list = $("#connectionsList");
   if (!state.connections.length) {
-    list.innerHTML = `<div class="empty-mini">填写名称、Base URL 与 API Key 即可开始。<br />也支持从已有的 OpenCode / Pi 配置导入。</div>`;
+    list.innerHTML = `<div class="empty-mini">填写名称、Base URL 与 API Key 即可开始。<br />也支持从已有的 OpenCode / MiMo Code / Pi 配置导入。</div>`;
   } else {
     list.innerHTML = state.connections
       .map((connection) => {
@@ -1161,7 +1161,7 @@ async function openConfigModal() {
   }
   const modal = openModal({
     title: "内部配置",
-    subtitle: "人类可读的单一事实来源。导出时再转换成 OpenCode / Pi / DeepSeek Harness 的格式。",
+    subtitle: "人类可读的单一事实来源。导出时再转换成 OpenCode / MiMo Code / Pi / DeepSeek Harness 的格式。",
     body: `<div class="config-meta">
         <div><span>配置文件</span><code>${esc(loaded.path)}</code></div>
         <div><span>Schema</span><code>${esc(loaded.schemaPath)}</code></div>
@@ -1210,7 +1210,7 @@ async function openConfigModal() {
 async function openImportModal() {
   const modal = openModal({
     title: "导入现有配置",
-    subtitle: "从本机已有的 OpenCode / Pi 配置中读取提供商与模型。不会修改原文件。",
+    subtitle: "从本机已有的 OpenCode / MiMo Code / Pi 配置中读取提供商与模型。不会修改原文件。",
     body: `<div class="empty-mini">正在扫描本机配置…</div>`,
     wide: true,
   });
@@ -1698,7 +1698,7 @@ async function init() {
   bindEvents();
   if (!TOKEN || TOKEN.includes("__AMC_TOKEN__")) {
     document.body.innerHTML = `<div style="padding:40px;font-family:system-ui;color:#eee;background:#0b1016;min-height:100vh">
-      <h2>请通过本地服务打开 ModelPort</h2><p>直接打开 index.html 无法连接本地 API。请在项目目录运行 <code>node bin/modelport.mjs --open</code>。</p></div>`;
+      <h2>请通过本地服务打开 ModelPort</h2><p>直接打开 index.html 无法连接本地 API。请在项目目录运行 <code>node src/cli.mjs --open</code>。</p></div>`;
     return;
   }
   try {

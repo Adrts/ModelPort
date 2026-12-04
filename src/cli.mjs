@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { startServer } from "../src/server/app.mjs";
+import { startServer } from "./server/app.mjs";
 
 const args = process.argv.slice(2);
 function flag(name) {
@@ -12,7 +12,6 @@ function value(name, fallback) {
 
 const port = Number(value("--port", process.env.AMC_PORT || 3789));
 const open = flag("--open") || process.env.AMC_OPEN === "1";
-if (flag("--offline")) process.env.AMC_OFFLINE = "1";
 
 startServer({ port, open })
   .then((instance) => {

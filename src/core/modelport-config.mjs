@@ -18,6 +18,9 @@ export const DEFAULT_LIMITS = {
   contextIncludesOutput: true,
 };
 
+/** 与模型上下文的钳制上限保持一致，避免内部配置写入异常大的 Token 值。 */
+const MAX_LIMIT_TOKENS = 20_000_000;
+
 export function normalizeLimits(input = {}, warnings = []) {
   const limits = { ...DEFAULT_LIMITS };
   if (input == null) return limits;
@@ -26,7 +29,7 @@ export function normalizeLimits(input = {}, warnings = []) {
     return limits;
   }
   const cap = Number(input.maxOutput);
-  if (Number.isFinite(cap) && cap >= 0) limits.maxOutput = Math.round(cap);
+  if (Number.isFinite(cap) && cap >= 0) limits.maxOutput = Math.min(Math.round(cap), MAX_LIMIT_TOKENS);
   if (input.contextMode === "input" || input.contextMode === "window") limits.contextMode = input.contextMode;
   if (typeof input.contextIncludesOutput === "boolean") limits.contextIncludesOutput = input.contextIncludesOutput;
   return limits;

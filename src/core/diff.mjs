@@ -2,6 +2,8 @@
  * Line diff (LCS based) for config previews. Inputs are small text files, so
  * the quadratic table is intentional and easy to reason about.
  */
+const MAX_TABLE_CELLS = 4_000_000;
+
 export function unifiedDiff(oldText, newText, { context = 3, oldLabel = "现有", newLabel = "生成" } = {}) {
   const a = splitLines(oldText ?? "");
   const b = splitLines(newText ?? "");
@@ -21,7 +23,7 @@ export function unifiedDiff(oldText, newText, { context = 3, oldLabel = "现有"
   return lines.join("\n");
 }
 
-export function splitLines(text) {
+function splitLines(text) {
   if (!text) return [];
   return String(text).replace(/\r\n/g, "\n").split("\n");
 }
@@ -42,6 +44,17 @@ function diffOps(a, b) {
   const midB = b.slice(start, endB);
   const rows = midA.length + 1;
   const cols = midB.length + 1;
+  const ops = [];
+  if (rows * cols > MAX_TABLE_CELLS) {
+    // 大文件不建 LCS 表，避免 rows×cols 的内存爆炸；退化为整体替换。
+    for (const line of midA) ops.push({ type: "delete", line });
+    for (const line of midB) ops.push({ type: "insert", line });
+    const fallback = [];
+    for (let k = 0; k < start; k += 1) fallback.push({ type: "equal", line: a[k] });
+    fallback.push(...ops);
+    for (let k = endA; k < n; k += 1) fallback.push({ type: "equal", line: a[k] });
+    return fallback;
+  }
   const table = Array.from({ length: rows }, () => new Uint32Array(cols));
   for (let i = 1; i < rows; i += 1) {
     for (let j = 1; j < cols; j += 1) {
@@ -65,7 +78,6 @@ function diffOps(a, b) {
     }
   }
   mid.reverse();
-  const ops = [];
   for (let k = 0; k < start; k += 1) ops.push({ type: "equal", line: a[k] });
   ops.push(...mid);
   for (let k = endA; k < n; k += 1) ops.push({ type: "equal", line: a[k] });

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { enrichModel } from "./enrich.mjs";
-import { configPaths, isPathInside } from "./paths.mjs";
+import { configPaths } from "./paths.mjs";
 import { parseJsonc } from "./util.mjs";
 
 function readOptional(file) {
@@ -182,6 +182,58 @@ export function scanExistingConfigs({ home, env }) {
     warnings.push(`读取 OpenCode 配置失败：${error.message}`);
   }
 
+  // -------- mimo (OpenCode V1 风格的 provider 字段) --------
+  try {
+    const merged = new Map();
+    for (const file of [paths.mimo.config, paths.mimo.json, paths.mimo.jsonc]) {
+      if (!existsSync(file)) continue;
+      const parsed = parseJsonc(readOptional(file) || "", { label: file }).value || {};
+      if (!parsed.provider || typeof parsed.provider !== "object") continue;
+      for (const [key, provider] of Object.entries(parsed.provider)) {
+        if (!provider || typeof provider !== "object") continue;
+        merged.set(key, { provider, file });
+      }
+    }
+    for (const [key, { provider, file }] of merged) {
+      const protocol = protocolFromPackage(provider.npm, "");
+      if (!protocol) {
+        warnings.push(`MiMo Code 提供商 ${key} 使用已不支持的 Gemini 协议，已跳过。`);
+        continue;
+      }
+      const baseUrl = provider.options?.baseURL || provider.options?.baseUrl;
+      if (!baseUrl) continue;
+      const keyInfo = resolveKey(provider.options?.apiKey, env);
+      const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) => {
+        const entry = model && typeof model === "object" ? model : {};
+        return {
+          id: entry.id || modelKey,
+          displayName: entry.name || null,
+          contextWindow: entry.limit?.context,
+          maxOutput: entry.limit?.output,
+          vision: typeof entry.attachment === "boolean" ? entry.attachment : undefined,
+          reasoning: typeof entry.reasoning === "boolean" ? entry.reasoning : undefined,
+          tools: typeof entry.tool_call === "boolean" ? entry.tool_call : undefined,
+        };
+      });
+      candidates.push(
+        makeCandidate({
+          source: "mimo",
+          sourcePath: file,
+          providerKey: key,
+          label: provider.name || key,
+          providerId: key,
+          protocol,
+          baseUrl,
+          keyInfo,
+          rawModels,
+          headers: provider.options?.headers,
+        }),
+      );
+    }
+  } catch (error) {
+    warnings.push(`读取 MiMo Code 配置失败：${error.message}`);
+  }
+
   // -------- pi --------
   try {
     const file = paths.pi.models;
@@ -217,20 +269,4 @@ export function scanExistingConfigs({ home, env }) {
   }
 
   return { candidates: candidates.map((c) => ({ ...c, models: enrichCandidateModels(c) })), warnings };
-}
-
-export function candidateToConnection(candidate) {
-  return {
-    label: candidate.label,
-    providerId: candidate.providerId,
-    protocol: candidate.protocol,
-    baseUrl: candidate.baseUrl,
-    keyEnv: candidate.keyEnv,
-    headers: candidate.headers || {},
-    source: candidate.source,
-  };
-}
-
-export function isCandidateInsideHome(candidate, home) {
-  return isPathInside(candidate.sourcePath, home);
 }

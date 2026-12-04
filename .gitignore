@@ -2,5 +2,6 @@ node_modules/
 .modelport/
 .tmp/
 .screenshots/
+dist/
 *.log
 Thumbs.db
