@@ -12,7 +12,6 @@ export function emptyState() {
     backups: [],
     preferences: {
       selection: {},
-      defaultModel: null,
       agents: {},
       limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
     },
@@ -42,7 +41,6 @@ export class Store {
         backups: Array.isArray(parsed.backups) ? parsed.backups : [],
         preferences: {
           selection: {},
-          defaultModel: null,
           agents: {},
           limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
           ...(parsed.preferences || {}),

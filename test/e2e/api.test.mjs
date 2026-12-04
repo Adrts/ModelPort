@@ -50,7 +50,6 @@ before(async () => {
   await mkdir(dataDir, { recursive: true });
   process.env.AMC_HOME = home;
   process.env.AMC_DATA_DIR = dataDir;
-  process.env.AMC_OFFLINE = "1";
   process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
   const { startServer } = await import("../../src/server/app.mjs");
   app = await startServer({ port: 39000 + Math.floor(Math.random() * 1500), open: false });
@@ -139,6 +138,20 @@ test("rejects providers that return an excessive number of models", async () => 
   const { status, payload } = await request(`/api/connections/${connection.id}/discover`, { method: "POST", body: {} });
   assert.equal(status, 502, JSON.stringify(payload));
   assert.match(payload.error.message, /5000/);
+});
+
+test("discovery survives non-finite and out-of-range created timestamps", async () => {
+  const connection = await createConnection({
+    label: "Weird Created",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/weird/v1`,
+    apiKey: "test-key",
+  });
+  const result = await discover(connection);
+  const models = result.connection.models;
+  assert.equal(models.find((m) => m.id === "weird-inf").createdAt, null);
+  assert.equal(models.find((m) => m.id === "weird-huge").createdAt, null);
+  assert.equal(models.find((m) => m.id === "weird-ok").createdAt, "2025-01-01T00:00:00.000Z");
 });
 
 test("probes chat and vision endpoints", async () => {

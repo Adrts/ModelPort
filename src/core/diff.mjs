@@ -23,7 +23,7 @@ export function unifiedDiff(oldText, newText, { context = 3, oldLabel = "现有"
   return lines.join("\n");
 }
 
-export function splitLines(text) {
+function splitLines(text) {
   if (!text) return [];
   return String(text).replace(/\r\n/g, "\n").split("\n");
 }

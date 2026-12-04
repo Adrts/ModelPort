@@ -17,7 +17,6 @@ await mkdir(home, { recursive: true });
 await mkdir(dataDir, { recursive: true });
 process.env.AMC_HOME = home;
 process.env.AMC_DATA_DIR = dataDir;
-process.env.AMC_OFFLINE = "1";
 process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
 
 const mock = await startMockProvider();

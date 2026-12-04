@@ -172,8 +172,9 @@ function normalizeRawModel(raw, protocol) {
   );
   const createdRaw = raw.created ?? raw.created_at ?? raw.createdAt;
   let created = null;
-  if (typeof createdRaw === "number") {
-    created = new Date(createdRaw > 1e12 ? createdRaw : createdRaw * 1000).toISOString();
+  if (typeof createdRaw === "number" && Number.isFinite(createdRaw)) {
+    const date = new Date(createdRaw > 1e12 ? createdRaw : createdRaw * 1000);
+    if (!Number.isNaN(date.getTime())) created = date.toISOString();
   } else if (typeof createdRaw === "string" && !Number.isNaN(Date.parse(createdRaw))) {
     created = new Date(createdRaw).toISOString();
   }

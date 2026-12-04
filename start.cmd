@@ -13,7 +13,6 @@ cd /d "%~dp0"
 
 set "PORT_TEXT=3789"
 set "OPEN=1"
-set "OFFLINE=0"
 set "SHOW_HELP=0"
 set "NODE_EXE="
 
@@ -37,11 +36,6 @@ if /i "%~1"=="--open" (
 )
 if /i "%~1"=="--no-open" (
     set "OPEN=0"
-    shift
-    goto parse
-)
-if /i "%~1"=="--offline" (
-    set "OFFLINE=1"
     shift
     goto parse
 )
@@ -104,7 +98,6 @@ if %NODE_MAJOR% LSS 20 (
 rem ---------- run ----------
 set "ARGS="
 if "%OPEN%"=="1" set "ARGS=%ARGS% --open"
-if "%OFFLINE%"=="1" set "ARGS=%ARGS% --offline"
 
 echo.
 echo [ModelPort] Node.js v%NODE_FULL%
@@ -151,7 +144,6 @@ echo Options:
 echo   --port ^<n^>    Port to listen on (default 3789, auto-scans forward if busy)
 echo   --open        Open the browser after startup (default)
 echo   --no-open     Start without opening the browser
-echo   --offline     Skip online requests
 echo   -h, --help    Show this help
 echo.
 exit /b 0

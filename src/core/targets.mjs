@@ -74,10 +74,6 @@ export const TARGETS = {
 
 export const TARGET_IDS = Object.keys(TARGETS);
 
-export function targetDefinition(id) {
-  return TARGETS[id] || null;
-}
-
 /** Metadata exposed to adapters and to the /api/targets response. */
 export function targetMetadata(id) {
   const target = TARGETS[id];
