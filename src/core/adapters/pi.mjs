@@ -1,3 +1,72 @@
+/*
+ * Pi 适配器：写入 ~/.pi/agent/models.json 的 providers（不碰 settings.json）。
+ *
+ * 生成结果示例（两个提供商，每个两个模型，列出全部可输出字段）：
+ *
+ * {
+ *   "$schema": "https://pi.dev/schemas/models.schema.json",
+ *   "providers": {
+ *     "gateway-chat": {
+ *       "name": "Gateway Chat",
+ *       "baseUrl": "https://gateway.example/v1",
+ *       "api": "openai-completions",
+ *       "apiKey": "sk-literal-key",
+ *       "headers": { "X-Team": "infra" },
+ *       "models": [
+ *         {
+ *           "id": "gpt-4o",
+ *           "name": "GPT-4o",
+ *           "reasoning": true,
+ *           "input": ["text", "image"],
+ *           "contextWindow": 128000,
+ *           "maxTokens": 16384,
+ *           "cost": { "input": 2.5, "output": 10, "cacheRead": 1.25, "cacheWrite": 1.25 }
+ *         },
+ *         {
+ *           "id": "gpt-4o-mini",
+ *           "name": "GPT-4o mini",
+ *           "reasoning": false,
+ *           "input": ["text"],
+ *           "contextWindow": 128000
+ *         }
+ *       ]
+ *     },
+ *     "gateway-anthropic": {
+ *       "name": "Gateway Anthropic",
+ *       "baseUrl": "https://anthropic.example",
+ *       "api": "anthropic-messages",
+ *       "apiKey": "$GATEWAY_ANTHROPIC_API_KEY",
+ *       "models": [
+ *         {
+ *           "id": "claude-sonnet-4-5",
+ *           "name": "Claude Sonnet 4.5",
+ *           "reasoning": true,
+ *           "input": ["text", "image"],
+ *           "contextWindow": 200000,
+ *           "maxTokens": 64000
+ *         },
+ *         {
+ *           "id": "claude-haiku-4-5",
+ *           "name": "Claude Haiku 4.5",
+ *           "reasoning": false,
+ *           "input": ["text"],
+ *           "contextWindow": 200000,
+ *           "maxTokens": 8192
+ *         }
+ *       ]
+ *     }
+ *   }
+ * }
+ *
+ * 字段与可选值：
+ * - api：openai-completions、openai-responses、anthropic-messages 三选一。
+ * - apiKey：明文、$变量名（环境变量引用）、省略（不写密钥）。
+ * - headers：仅在连接带请求头时出现。
+ * - reasoning：仅当提供商声明布尔值时出现。
+ * - input：["text"] 或 ["text", "image"]；省略表示未声明。
+ * - contextWindow / maxTokens：仅在提供商或导出上限给出值时出现。
+ * - cost：仅在“包含费用”开启且提供商返回价格时出现。
+ */
 import { parseJsonc } from "../util.mjs";
 import { targetMetadata } from "../targets.mjs";
 import { PROTOCOLS, formattedCost, resolveModelLimits, targetBaseUrl } from "./shared.mjs";

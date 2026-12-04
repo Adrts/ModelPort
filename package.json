@@ -1,6 +1,6 @@
 {
   "name": "agent-model-configurator",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "ModelPort — 一个本地 GUI，把任意模型提供商接入 opencode、MiMo Code、Pi、DeepSeek Harness 等智能体。",

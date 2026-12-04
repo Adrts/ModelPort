@@ -82,6 +82,41 @@ export function enrichModel(raw) {
     confidence.tools = "high";
   }
 
+  let video = null;
+  if (typeof raw.video === "boolean") {
+    video = raw.video;
+    sources.video = "provider";
+    confidence.video = "high";
+  }
+
+  let pdf = null;
+  if (typeof raw.pdf === "boolean") {
+    pdf = raw.pdf;
+    sources.pdf = "provider";
+    confidence.pdf = "high";
+  }
+
+  let structuredOutput = null;
+  if (typeof raw.structuredOutput === "boolean") {
+    structuredOutput = raw.structuredOutput;
+    sources.structuredOutput = "provider";
+    confidence.structuredOutput = "high";
+  }
+
+  let webSearch = null;
+  if (typeof raw.webSearch === "boolean") {
+    webSearch = raw.webSearch;
+    sources.webSearch = "provider";
+    confidence.webSearch = "high";
+  }
+
+  let midConversationSystem = null;
+  if (typeof raw.midConversationSystem === "boolean") {
+    midConversationSystem = raw.midConversationSystem;
+    sources.midConversationSystem = "provider";
+    confidence.midConversationSystem = "high";
+  }
+
   const displayName = cleanDisplayName(raw.displayName, raw.id) || prettyModelName(raw.id);
   const displayNameSource = cleanDisplayName(raw.displayName, raw.id) ? "provider" : "derived";
 
@@ -107,6 +142,11 @@ export function enrichModel(raw) {
     reasoning,
     reasoningEfforts,
     tools,
+    video,
+    pdf,
+    structuredOutput,
+    webSearch,
+    midConversationSystem,
     temperature: true,
     modalities: raw.modalities || null,
     cost: null,
@@ -121,7 +161,30 @@ export function enrichModel(raw) {
   };
 }
 
-const OVERRIDE_FIELDS = ["displayName", "contextWindow", "maxOutput", "vision", "reasoning", "tools"];
+const OVERRIDE_FIELDS = [
+  "displayName",
+  "contextWindow",
+  "maxOutput",
+  "vision",
+  "video",
+  "pdf",
+  "reasoning",
+  "tools",
+  "structuredOutput",
+  "webSearch",
+  "midConversationSystem",
+];
+
+const BOOLEAN_OVERRIDE_FIELDS = [
+  "vision",
+  "video",
+  "pdf",
+  "reasoning",
+  "tools",
+  "structuredOutput",
+  "webSearch",
+  "midConversationSystem",
+];
 
 export function validateOverrides(input) {
   if (input == null) return {};
@@ -142,7 +205,7 @@ export function validateOverrides(input) {
       const outMax = clampInt(patch.maxOutput, { min: 128, max: 20_000_000, fallback: null });
       if (outMax) clean.maxOutput = outMax;
     }
-    for (const key of ["vision", "reasoning", "tools"]) {
+    for (const key of BOOLEAN_OVERRIDE_FIELDS) {
       if (typeof patch[key] === "boolean") clean[key] = patch[key];
     }
     if (Object.keys(clean).length) out[id] = clean;
