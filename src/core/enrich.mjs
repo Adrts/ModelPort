@@ -82,41 +82,6 @@ export function enrichModel(raw) {
     confidence.tools = "high";
   }
 
-  let video = null;
-  if (typeof raw.video === "boolean") {
-    video = raw.video;
-    sources.video = "provider";
-    confidence.video = "high";
-  }
-
-  let pdf = null;
-  if (typeof raw.pdf === "boolean") {
-    pdf = raw.pdf;
-    sources.pdf = "provider";
-    confidence.pdf = "high";
-  }
-
-  let structuredOutput = null;
-  if (typeof raw.structuredOutput === "boolean") {
-    structuredOutput = raw.structuredOutput;
-    sources.structuredOutput = "provider";
-    confidence.structuredOutput = "high";
-  }
-
-  let webSearch = null;
-  if (typeof raw.webSearch === "boolean") {
-    webSearch = raw.webSearch;
-    sources.webSearch = "provider";
-    confidence.webSearch = "high";
-  }
-
-  let midConversationSystem = null;
-  if (typeof raw.midConversationSystem === "boolean") {
-    midConversationSystem = raw.midConversationSystem;
-    sources.midConversationSystem = "provider";
-    confidence.midConversationSystem = "high";
-  }
-
   const displayName = cleanDisplayName(raw.displayName, raw.id) || prettyModelName(raw.id);
   const displayNameSource = cleanDisplayName(raw.displayName, raw.id) ? "provider" : "derived";
 
@@ -142,15 +107,8 @@ export function enrichModel(raw) {
     reasoning,
     reasoningEfforts,
     tools,
-    video,
-    pdf,
-    structuredOutput,
-    webSearch,
-    midConversationSystem,
-    temperature: true,
     modalities: raw.modalities || null,
     cost: null,
-    costSource: null,
     createdAt: raw.created || null,
     ownedBy: raw.ownedBy || null,
     sources,
@@ -166,24 +124,14 @@ const OVERRIDE_FIELDS = [
   "contextWindow",
   "maxOutput",
   "vision",
-  "video",
-  "pdf",
   "reasoning",
   "tools",
-  "structuredOutput",
-  "webSearch",
-  "midConversationSystem",
 ];
 
 const BOOLEAN_OVERRIDE_FIELDS = [
   "vision",
-  "video",
-  "pdf",
   "reasoning",
   "tools",
-  "structuredOutput",
-  "webSearch",
-  "midConversationSystem",
 ];
 
 export function validateOverrides(input) {

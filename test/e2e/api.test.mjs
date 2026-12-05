@@ -438,7 +438,7 @@ test("writes and merges ZCode provider_config.json without touching other rules"
             config: {
               properties: {
                 contextWindow: 200000,
-                inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+                inputFormat: { supportsImage: true },
               },
               optionSpecs: { maxOutputTokens: { max: 32000 } },
             },
@@ -531,7 +531,7 @@ test("writes and merges ZCode provider_config.json without touching other rules"
   const retunedModelRule = retunedDoc.config.modelConfigRules.providerModelRules.find((r) => r.providerId === "mock-provider");
   assert.deepEqual(retunedModelRule.config.properties, {
     contextWindow: 200000,
-    inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+    inputFormat: { supportsImage: true },
   });
   assert.deepEqual(retunedModelRule.config.optionSpecs, {
     reasoningLevel: { values: ["off", "high"], map: "{}" },
@@ -678,7 +678,7 @@ test("ZCode clears a stale output cap when none is configured", async () => {
   assert.equal(byModel("flat-a"), undefined);
 });
 
-test("ZCode exports provider-declared input types, capabilities and reasoning levels", async () => {
+test("ZCode exports provider-declared image support and reasoning levels", async () => {
   const connection = await createConnection({
     label: "Mock Caps",
     protocol: "openai-chat",
@@ -690,11 +690,12 @@ test("ZCode exports provider-declared input types, capabilities and reasoning le
   assert.equal(discovered.count, 2);
   const all = discovered.connection.models.find((m) => m.id === "caps-all");
   assert.equal(all.vision, true);
-  assert.equal(all.video, true);
-  assert.equal(all.pdf, true);
+  assert.equal(all.video, undefined);
+  assert.equal(all.pdf, undefined);
+  assert.equal(all.tools, true);
   assert.deepEqual(all.modalities.input, ["text", "image", "video", "file"]);
-  assert.equal(all.structuredOutput, true);
-  assert.equal(all.webSearch, true);
+  assert.equal(all.structuredOutput, undefined);
+  assert.equal(all.webSearch, undefined);
   assert.deepEqual(all.reasoningEfforts, ["low", "high"]);
 
   const result = await plan({
@@ -710,20 +711,18 @@ test("ZCode exports provider-declared input types, capabilities and reasoning le
   const allRule = byModel("caps-all");
   assert.deepEqual(allRule.config.properties, {
     contextWindow: 128000,
-    inputFormat: { supportsImage: true, supportsVideo: true, supportsPdf: true },
-    supportsJsonSchemaOutput: true,
-    supportsNativeWebSearch: true,
+    inputFormat: { supportsImage: true },
   });
   assert.deepEqual(allRule.config.optionSpecs, {
     maxOutputTokens: { max: 16000 },
     reasoningLevel: { values: ["low", "high"], map: '{"reasoning_effort": reasoningLevel}' },
   });
 
-  // 提供商明确给出纯文本模态时，图片/视频/PDF 都写 false。
+  // 提供商明确给出纯文本模态时，图片输入写 false。
   const textRule = byModel("caps-text");
   assert.deepEqual(textRule.config.properties, {
     contextWindow: 64000,
-    inputFormat: { supportsImage: false, supportsVideo: false, supportsPdf: false },
+    inputFormat: { supportsImage: false },
   });
   assert.equal("optionSpecs" in textRule.config, false);
 
@@ -732,15 +731,16 @@ test("ZCode exports provider-declared input types, capabilities and reasoning le
   const savedModel = saved.providers
     .find((p) => p.id === connection.providerId)
     .models.find((m) => m.id === "caps-all");
-  assert.equal(savedModel.capabilities.structuredOutput, true);
-  assert.equal(savedModel.capabilities.webSearch, true);
-  assert.equal(savedModel.capabilities.video, true);
-  assert.equal(savedModel.capabilities.pdf, true);
+  assert.equal(savedModel.capabilities.structuredOutput, undefined);
+  assert.equal(savedModel.capabilities.webSearch, undefined);
+  assert.equal(savedModel.capabilities.video, undefined);
+  assert.equal(savedModel.capabilities.pdf, undefined);
+  assert.equal(savedModel.capabilities.tools, true);
   assert.deepEqual(savedModel.modalities.input, ["text", "image", "video", "file"]);
   assert.deepEqual(savedModel.reasoningEfforts, ["low", "high"]);
 });
 
-test("parses DeepSeek-style effort levels and system prompt capabilities", async () => {
+test("parses DeepSeek-style effort levels", async () => {
   const connection = await createConnection({
     label: "Mock DeepSeek",
     protocol: "openai-responses",
@@ -754,15 +754,13 @@ test("parses DeepSeek-style effort levels and system prompt capabilities", async
   assert.equal(flash.contextWindow, 1048576);
   assert.equal(flash.maxOutput, 393216);
   assert.equal(flash.vision, true);
-  assert.equal(flash.video, false);
-  assert.equal(flash.pdf, false);
+  assert.equal(flash.video, undefined);
+  assert.equal(flash.pdf, undefined);
   assert.equal(flash.reasoning, true);
   assert.deepEqual(flash.reasoningEfforts, ["low", "high", "max"]);
-  assert.equal(flash.midConversationSystem, true);
   const pro = discovered.connection.models.find((m) => m.id === "ds-pro");
   assert.equal(pro.vision, false);
   assert.equal(pro.reasoning, true);
-  assert.equal(pro.midConversationSystem, false);
   assert.deepEqual(pro.reasoningEfforts, ["low", "high", "max"]);
 
   const result = await plan({
@@ -775,8 +773,7 @@ test("parses DeepSeek-style effort levels and system prompt capabilities", async
   const rule = doc.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "ds-flash");
   assert.deepEqual(rule.config.properties, {
     contextWindow: 1048576,
-    inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
-    supportsMidConversationSystem: true,
+    inputFormat: { supportsImage: true },
   });
   assert.deepEqual(rule.config.optionSpecs, {
     maxOutputTokens: { max: 393216 },
@@ -1244,6 +1241,7 @@ test("imports a selected provider from an existing OpenCode config", async () =>
   assert.equal(connection.modelCount, 1);
   assert.equal(connection.models[0].contextWindow, 32000);
   assert.equal(connection.models[0].displayName, "Imported Model");
+  assert.equal(connection.models[0].tools, true);
 });
 
 test("rejects config paths outside the user home", async () => {
@@ -1439,10 +1437,11 @@ test("capability modes adjust exported capabilities without touching stored meta
     targets,
     capabilityModes: {
       vision: "off",
+      tools: "off",
+      video: "on",
+      pdf: "on",
       structuredOutput: "on",
       webSearch: "on",
-      midConversationSystem: "on",
-      tools: "off",
     },
   });
   assert.equal(result.status, 200, JSON.stringify(result.payload));
@@ -1459,9 +1458,10 @@ test("capability modes adjust exported capabilities without touching stored meta
   const zcode = JSON.parse(files.find((f) => f.targetId === "zcode").contentMasked);
   const rule = zcode.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "mock-vision-1");
   assert.equal(rule.config.properties.inputFormat.supportsImage, false);
-  assert.equal(rule.config.properties.supportsJsonSchemaOutput, true);
-  assert.equal(rule.config.properties.supportsNativeWebSearch, true);
-  assert.equal(rule.config.properties.supportsMidConversationSystem, true);
+  assert.equal(rule.config.properties.inputFormat.supportsVideo, undefined);
+  assert.equal(rule.config.properties.inputFormat.supportsPdf, undefined);
+  assert.equal(rule.config.properties.supportsJsonSchemaOutput, undefined);
+  assert.equal(rule.config.properties.supportsNativeWebSearch, undefined);
 
   // 全开时生成的 properties 与 ZCode 官方模型配置结构一致。
   const beforeState = await request("/api/state");
@@ -1473,11 +1473,9 @@ test("capability modes adjust exported capabilities without touching stored meta
     targets: [{ id: "zcode", enabled: true, options: { keyMode: "none" } }],
     capabilityModes: {
       vision: "on",
+      tools: "on",
       video: "on",
       pdf: "on",
-      structuredOutput: "on",
-      webSearch: "on",
-      midConversationSystem: "on",
     },
   });
   assert.equal(allOn.status, 200, JSON.stringify(allOn.payload));
@@ -1485,10 +1483,7 @@ test("capability modes adjust exported capabilities without touching stored meta
   const allOnRule = allOnDoc.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "mock-vision-1");
   assert.deepEqual(allOnRule.config.properties, {
     contextWindow: currentModel.contextWindow,
-    inputFormat: { supportsImage: true, supportsVideo: true, supportsPdf: true },
-    supportsJsonSchemaOutput: true,
-    supportsNativeWebSearch: true,
-    supportsMidConversationSystem: true,
+    inputFormat: { supportsImage: true },
   });
 
   // 全局调整只作用于导出副本，不改存储的模型元数据。
@@ -1497,7 +1492,9 @@ test("capability modes adjust exported capabilities without touching stored meta
     .find((c) => c.id === connection.id)
     .models.find((m) => m.id === "mock-vision-1");
   assert.equal(stored.vision, true);
-  assert.equal(stored.structuredOutput, null);
+  assert.equal(stored.structuredOutput, undefined);
+  assert.equal(stored.video, undefined);
+  assert.equal(stored.pdf, undefined);
 });
 
 test("DSH always disables reasoning regardless of reasoningMode", async () => {

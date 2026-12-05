@@ -139,14 +139,6 @@
               "type": "boolean",
               "description": "是否接受图片输入。"
             },
-            "video": {
-              "type": "boolean",
-              "description": "是否接受视频输入。"
-            },
-            "pdf": {
-              "type": "boolean",
-              "description": "是否直接接受 PDF/文件输入。"
-            },
             "reasoning": {
               "type": "boolean",
               "description": "是否支持推理/思考。"
@@ -154,18 +146,6 @@
             "tools": {
               "type": "boolean",
               "description": "是否支持工具调用。"
-            },
-            "structuredOutput": {
-              "type": "boolean",
-              "description": "是否支持 JSON Schema 结构化输出。"
-            },
-            "webSearch": {
-              "type": "boolean",
-              "description": "是否支持原生联网搜索。"
-            },
-            "midConversationSystem": {
-              "type": "boolean",
-              "description": "是否支持对话中途插入系统消息；提供商通常不声明，一般由手动设置。"
             }
           }
         },
@@ -207,13 +187,8 @@
               "additionalProperties": false,
               "properties": {
                 "vision": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "video": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "pdf": { "type": "string", "enum": ["provider", "manual", "config"] },
                 "reasoning": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "tools": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "structuredOutput": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "webSearch": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "midConversationSystem": { "type": "string", "enum": ["provider", "manual", "config"] }
+                "tools": { "type": "string", "enum": ["provider", "manual", "config"] }
               }
             }
           }

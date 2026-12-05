@@ -114,9 +114,10 @@ test("stateFromConfig restores input modalities and model capabilities", () => {
               vision: true,
               reasoning: true,
               tools: true,
+              video: true,
+              pdf: true,
               structuredOutput: true,
               webSearch: true,
-              midConversationSystem: true,
             },
             modalities: { input: ["text", "image", "video", "file"], output: ["text"] },
             reasoningEfforts: ["low", "high"],
@@ -129,14 +130,19 @@ test("stateFromConfig restores input modalities and model capabilities", () => {
     limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
   });
   const model = state.connections[0].models[0];
-  assert.equal(model.structuredOutput, true);
-  assert.equal(model.webSearch, true);
-  assert.equal(model.midConversationSystem, true);
+  assert.equal(model.tools, true);
+  assert.equal(model.video, undefined);
+  assert.equal(model.pdf, undefined);
+  assert.equal(model.structuredOutput, undefined);
+  assert.equal(model.webSearch, undefined);
   assert.deepEqual(model.modalities, { input: ["text", "image", "video", "file"], output: ["text"] });
   assert.deepEqual(model.reasoningEfforts, ["low", "high"]);
-  assert.equal(model.sources.structuredOutput, "provider");
+  assert.equal(model.sources.tools, "provider");
+  assert.equal(model.sources.video, undefined);
+  assert.equal(model.sources.pdf, undefined);
+  assert.equal(model.sources.structuredOutput, undefined);
   assert.equal(model.sources.vision, "manual");
-  assert.equal(model.confidence.webSearch, "high");
+  assert.equal(model.confidence.webSearch, undefined);
   assert.equal(model.hasOverrides, true);
 });
 
@@ -318,7 +324,7 @@ test("isChatModel excludes image and audio generation models", () => {
 
 test("capability badges keep identical labels across all capability states", () => {
   const labels = (model) => capabilityBadges(model).map((badge) => badge.label);
-  const expected = ["多模态", "视频", "文件", "推理", "工具", "结构化", "联网"];
+  const expected = ["多模态", "推理", "工具"];
   assert.deepEqual(labels({ vision: true, reasoning: true, tools: true }), expected);
   assert.deepEqual(labels({ vision: false, reasoning: false, tools: false }), expected);
   assert.deepEqual(labels({ vision: null, reasoning: null, tools: undefined }), expected);
@@ -329,28 +335,16 @@ test("capability badges highlight only active capabilities", () => {
   const classes = (model) => capabilityBadges(model).map((badge) => badge.cls);
   assert.deepEqual(classes({ vision: true, reasoning: true, tools: true, nativeVision: true }), [
     "on",
-    "none",
-    "none",
     "reason",
     "on",
-    "none",
-    "none",
   ]);
   assert.deepEqual(classes({ vision: null, reasoning: false, tools: null }), [
-    "none",
-    "none",
-    "none",
-    "none",
     "none",
     "none",
     "none",
   ]);
   assert.deepEqual(classes({ vision: true, nativeVision: false, sources: { vision: "manual" } }), [
     "forced",
-    "none",
-    "none",
-    "none",
-    "none",
     "none",
     "none",
   ]);
@@ -383,29 +377,24 @@ test("applyReasoningMode overrides reasoning on a copy and clears efforts when o
 test("capability modes only override explicit on/off choices", () => {
   const model = {
     vision: true,
-    video: null,
-    pdf: false,
     tools: true,
-    structuredOutput: null,
-    webSearch: false,
-    midConversationSystem: null,
   };
   const modes = normalizeCapabilityModes({
     vision: "off",
-    video: "on",
     tools: "bogus",
+    video: "on",
+    pdf: "on",
     structuredOutput: "on",
-    midConversationSystem: "on",
+    webSearch: "on",
   });
-  assert.equal(modes.tools, "follow");
+  assert.deepEqual(modes, { vision: "off", tools: "follow" });
   const next = applyCapabilityModes(model, modes);
   assert.equal(next.vision, false);
-  assert.equal(next.video, true);
-  assert.equal(next.pdf, false);
   assert.equal(next.tools, true);
-  assert.equal(next.structuredOutput, true);
-  assert.equal(next.webSearch, false);
-  assert.equal(next.midConversationSystem, true);
+  assert.equal("video" in next, false);
+  assert.equal("pdf" in next, false);
+  assert.equal("structuredOutput" in next, false);
+  assert.equal("webSearch" in next, false);
   assert.notEqual(next, model);
   assert.equal(model.vision, true);
 });

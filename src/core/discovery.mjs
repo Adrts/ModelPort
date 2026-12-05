@@ -171,53 +171,6 @@ function normalizeRawModel(raw, protocol) {
     raw.tool_call,
     supported.has("tools") || supported.has("tool_choice") ? true : undefined,
   );
-  const video = boolFrom(
-    raw.supports_video,
-    raw.supportsVideo,
-    raw.video,
-    raw.capabilities?.video,
-    Array.isArray(inputModalities) ? inputModalities.includes("video") : undefined,
-  );
-  const pdf = boolFrom(
-    raw.supports_pdf,
-    raw.supportsPdf,
-    raw.pdf,
-    raw.file_input,
-    raw.capabilities?.pdf,
-    Array.isArray(inputModalities) ? inputModalities.includes("pdf") || inputModalities.includes("file") : undefined,
-  );
-  const structuredOutput = boolFrom(
-    raw.supports_structured_output,
-    raw.supportsStructuredOutput,
-    raw.structured_output,
-    raw.structuredOutput,
-    raw.capabilities?.structured_output,
-    raw.capabilities?.structuredOutput,
-    raw.capabilities?.json_schema,
-    supported.has("structured_outputs") || supported.has("json_schema") ? true : undefined,
-  );
-  const webSearch = boolFrom(
-    raw.supports_web_search,
-    raw.supportsWebSearch,
-    raw.web_search,
-    raw.webSearch,
-    raw.capabilities?.web_search,
-    raw.capabilities?.webSearch,
-    supported.has("web_search_options") || supported.has("web_search") ? true : undefined,
-  );
-  // DeepSeek 风格：api_capabilities.anthropic_messages.system_prompt_update
-  // 为 in-history 时，表示系统消息可以在对话中途插入。
-  const systemPromptUpdate = raw.api_capabilities?.anthropic_messages?.system_prompt_update;
-  const midConversationSystem = typeof systemPromptUpdate === "string"
-    ? systemPromptUpdate === "in-history"
-    : boolFrom(
-        raw.supports_mid_conversation_system,
-        raw.supportsMidConversationSystem,
-        raw.mid_conversation_system,
-        raw.midConversationSystem,
-        raw.capabilities?.mid_conversation_system,
-        raw.capabilities?.midConversationSystem,
-      );
   const createdRaw = raw.created ?? raw.created_at ?? raw.createdAt;
   let created = null;
   if (typeof createdRaw === "number" && Number.isFinite(createdRaw)) {
@@ -256,11 +209,6 @@ function normalizeRawModel(raw, protocol) {
     vision,
     reasoning,
     tools,
-    video,
-    pdf,
-    structuredOutput,
-    webSearch,
-    midConversationSystem,
     reasoningEfforts: Array.isArray(raw.reasoning_efforts)
       ? raw.reasoning_efforts
       : Array.isArray(raw.reasoning_options)
