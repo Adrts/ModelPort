@@ -54,10 +54,7 @@
  *           "config": {
  *             "properties": {
  *               "contextWindow": 128000,
- *               "inputFormat": { "supportsImage": true, "supportsVideo": false, "supportsPdf": false },
- *               "supportsJsonSchemaOutput": true,
- *               "supportsNativeWebSearch": true,
- *               "supportsMidConversationSystem": true
+ *               "inputFormat": { "supportsImage": true }
  *             },
  *             "optionSpecs": {
  *               "reasoningLevel": { "values": ["low", "high"], "map": "{\"reasoning_effort\": reasoningLevel}" },
@@ -109,12 +106,7 @@
  * - personalModelIds / modelOrder：本次选中的模型 ID，两者顺序一致。
  * - providerModelRules：按选中的模型写 contextWindow 与 maxOutputTokens.max；
  *   已有规则里的其他 Smart 配置字段原样保留。
- * - inputFormat：由提供商的 architecture.input_modalities 推导
- *   supportsImage / supportsVideo / supportsPdf；未声明的项不写。
- * - supportsJsonSchemaOutput / supportsNativeWebSearch：由 supported_parameters
- *   里的 structured_outputs / web_search_options 推导。
- * - supportsMidConversationSystem：提供商接口通常不声明，由 ModelPort 的手动
- *   能力开关或逐模型设置写入。
+ * - inputFormat：由提供商的图片输入能力推导 supportsImage；未声明时不写。
  * - reasoningLevel：仅在提供商返回 reasoning_efforts / reasoning_options 时写，
  *   map 按协议取 ZCode 内置写法；已有自定义 map 优先保留。
  * - manualProviderModelRules：原样保留；同一模型不能同时出现在两个列表，
@@ -179,18 +171,17 @@ const REASONING_MAP_BY_PROTOCOL = {
   "anthropic": '{"output_config": {"effort": reasoningLevel}}',
 };
 
-/** 提供商声明的输入模态 → ZCode 的 inputFormat；未声明的项不写，保留 Smart 配置。 */
+/** 提供商声明的图片输入 → ZCode 的 inputFormat；未声明的项不写，保留 Smart 配置。 */
 function inputFormatOf(model) {
-  const inputs = Array.isArray(model.modalities?.input)
-    ? model.modalities.input.map((value) => String(value).toLowerCase())
-    : [];
   const format = {};
-  if (typeof model.vision === "boolean") format.supportsImage = model.vision;
-  else if (inputs.length) format.supportsImage = inputs.includes("image");
-  if (typeof model.video === "boolean") format.supportsVideo = model.video;
-  else if (inputs.length) format.supportsVideo = inputs.includes("video");
-  if (typeof model.pdf === "boolean") format.supportsPdf = model.pdf;
-  else if (inputs.length) format.supportsPdf = inputs.includes("pdf") || inputs.includes("file");
+  if (typeof model.vision === "boolean") {
+    format.supportsImage = model.vision;
+  } else {
+    const inputs = Array.isArray(model.modalities?.input)
+      ? model.modalities.input.map((value) => String(value).toLowerCase())
+      : [];
+    if (inputs.length) format.supportsImage = inputs.includes("image");
+  }
   return format;
 }
 
@@ -211,20 +202,19 @@ function buildModelRule(entry, model, limits, existingRule) {
   const config = { ...existingConfig };
 
   const properties = { ...asObject(existingConfig.properties) };
+  delete properties.supportsMidConversationSystem;
+  // 这两个字段曾由旧版 ModelPort 写入；现在不再管理，导出时顺手清掉旧值。
+  delete properties.supportsJsonSchemaOutput;
+  delete properties.supportsNativeWebSearch;
   if (applied.rawContext !== null) properties.contextWindow = applied.rawContext;
   const inputFormat = inputFormatOf(model);
-  if (Object.keys(inputFormat).length) {
-    properties.inputFormat = { ...asObject(properties.inputFormat), ...inputFormat };
-  }
-  if (typeof model.structuredOutput === "boolean") {
-    properties.supportsJsonSchemaOutput = model.structuredOutput;
-  }
-  if (typeof model.webSearch === "boolean") {
-    properties.supportsNativeWebSearch = model.webSearch;
-  }
-  if (typeof model.midConversationSystem === "boolean") {
-    properties.supportsMidConversationSystem = model.midConversationSystem;
-  }
+  const existingInputFormat = asObject(properties.inputFormat);
+  // 旧版 ModelPort 会写入视频/文件输入，现在只管理图片输入，导出时清掉这两个旧值。
+  delete existingInputFormat.supportsVideo;
+  delete existingInputFormat.supportsPdf;
+  const mergedInputFormat = { ...existingInputFormat, ...inputFormat };
+  if (Object.keys(mergedInputFormat).length) properties.inputFormat = mergedInputFormat;
+  else delete properties.inputFormat;
   if (Object.keys(properties).length) config.properties = properties;
   else delete config.properties;
 

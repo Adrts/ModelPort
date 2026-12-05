@@ -211,12 +211,8 @@
                 <div class="filter-chips" id="modelFilters">
                   <button class="chip filter active" data-filter="all">全部</button>
                   <button class="chip filter" data-filter="vision">多模态</button>
-                  <button class="chip filter" data-filter="video">视频</button>
-                  <button class="chip filter" data-filter="pdf">文件</button>
                   <button class="chip filter" data-filter="reasoning">推理</button>
                   <button class="chip filter" data-filter="tools">工具</button>
-                  <button class="chip filter" data-filter="structured">结构化</button>
-                  <button class="chip filter" data-filter="web">联网</button>
                   <button class="chip filter" data-filter="missing">未声明</button>
                 </div>
                 <select id="modelSort" class="select" aria-label="排序">
@@ -256,13 +252,15 @@
                 <div>
                   <h3>导出限制</h3>
                 </div>
-                <span class="chip" id="limitsPreview">—</span>
               </div>
-              <div class="limits-grid">
+              <div class="limits-output">
                 <label class="limit-field">
                   <span>最大输出上限</span>
                   <input id="maxOutputLimit" class="input mono" type="number" min="0" max="20000000" step="1024" placeholder="0" />
                 </label>
+                <span class="chip" id="limitsPreview">—</span>
+              </div>
+              <div class="limits-grid">
                 <div class="limit-field">
                   <span>推理能力</span>
                   <div class="diff-toggle" id="reasoningModeControl"></div>

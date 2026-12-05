@@ -1,12 +1,7 @@
 /* Export-time capability overrides applied to plan-local model copies. */
 export const CAPABILITY_MODE_KEYS = [
   "vision",
-  "video",
-  "pdf",
   "tools",
-  "structuredOutput",
-  "webSearch",
-  "midConversationSystem",
 ];
 
 const MODES = ["follow", "on", "off"];

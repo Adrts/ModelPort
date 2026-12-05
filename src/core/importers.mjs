@@ -67,7 +67,6 @@ function rawFromPiModel(model) {
     maxOutput: model.maxTokens,
     vision: Array.isArray(model.input) ? model.input.includes("image") : undefined,
     reasoning: typeof model.reasoning === "boolean" ? model.reasoning : undefined,
-    tools: undefined,
     modalities: Array.isArray(model.input) ? { input: model.input, output: ["text"] } : undefined,
   };
 }

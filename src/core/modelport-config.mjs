@@ -65,13 +65,8 @@ export function normalizeAgentOptions(input = {}, warnings = []) {
 const LIMIT_FIELDS = ["contextWindow", "maxOutput"];
 const CAPABILITY_FIELDS = [
   "vision",
-  "video",
-  "pdf",
   "reasoning",
   "tools",
-  "structuredOutput",
-  "webSearch",
-  "midConversationSystem",
 ];
 const SOURCE_VALUES = ["provider", "manual", "config"];
 
@@ -392,14 +387,8 @@ export function stateFromConfig(config) {
         reasoning: typeof caps.reasoning === "boolean" ? caps.reasoning : null,
         reasoningEfforts: model.reasoningEfforts || [],
         tools: typeof caps.tools === "boolean" ? caps.tools : null,
-        structuredOutput: typeof caps.structuredOutput === "boolean" ? caps.structuredOutput : null,
-        webSearch: typeof caps.webSearch === "boolean" ? caps.webSearch : null,
-        midConversationSystem:
-          typeof caps.midConversationSystem === "boolean" ? caps.midConversationSystem : null,
-        temperature: true,
         modalities: model.modalities || null,
         cost: null,
-        costSource: null,
         createdAt: null,
         ownedBy: null,
         sources,

@@ -19,31 +19,16 @@ const CAPABILITY_MODES = ["follow", "on", "off"];
 const CAPABILITY_MODE_LABELS = { follow: "跟随", on: "开启", off: "关闭" };
 const CAPABILITY_KEYS = [
   "vision",
-  "video",
-  "pdf",
   "tools",
-  "structuredOutput",
-  "webSearch",
-  "midConversationSystem",
 ];
 const CAPABILITY_LABELS = {
   vision: "图片输入",
-  video: "视频输入",
-  pdf: "文件输入",
   tools: "工具调用",
-  structuredOutput: "结构化输出",
-  webSearch: "原生联网",
-  midConversationSystem: "对话中系统消息",
 };
-// 默认导出画像：常用能力强制开启，容易不兼容的能力默认关闭，输入模态跟随提供商。
+// 默认导出画像：图片输入跟随提供商，工具调用默认开启。
 const DEFAULT_CAPABILITY_MODES = {
   vision: "follow",
-  video: "follow",
-  pdf: "follow",
   tools: "on",
-  structuredOutput: "off",
-  webSearch: "off",
-  midConversationSystem: "off",
 };
 
 const state = {
@@ -712,12 +697,8 @@ function filterModels(connection) {
   const q = query.trim().toLowerCase();
   if (q) models = models.filter((m) => m.id.toLowerCase().includes(q) || (m.displayName || "").toLowerCase().includes(q));
   if (filter === "vision") models = models.filter((m) => m.vision);
-  else if (filter === "video") models = models.filter((m) => m.video);
-  else if (filter === "pdf") models = models.filter((m) => m.pdf);
   else if (filter === "reasoning") models = models.filter((m) => m.reasoning);
   else if (filter === "tools") models = models.filter((m) => m.tools);
-  else if (filter === "structured") models = models.filter((m) => m.structuredOutput);
-  else if (filter === "web") models = models.filter((m) => m.webSearch);
   else if (filter === "missing") {
     models = models.filter((m) =>
       [m.contextWindow, m.maxOutput, m.vision, m.reasoning, m.tools].some((value) => value == null),
@@ -799,15 +780,10 @@ function renderModelsTable() {
                 <div class="detail-field"><label>显示名称</label><input class="input" data-field="displayName" value="${esc(model.displayName || "")}" /></div>
                 <div class="detail-field"><label>上下文 tokens</label><input class="input mono" data-field="contextWindow" type="number" min="1000" value="${esc(model.contextWindow || "")}" /></div>
                 <div class="detail-field"><label>最大输出</label><input class="input mono" data-field="maxOutput" type="number" min="128" value="${esc(model.maxOutput || "")}" /></div>
-                <div class="detail-field" style="grid-column:1 / -1"><label>能力</label><div class="toggle-line">
+                <div class="detail-field detail-capabilities"><label>能力</label><div class="toggle-line">
                   <label class="toggle-check"><input type="checkbox" data-field="vision" ${model.vision ? "checked" : ""}/>图片</label>
-                  <label class="toggle-check"><input type="checkbox" data-field="video" ${model.video ? "checked" : ""}/>视频</label>
-                  <label class="toggle-check"><input type="checkbox" data-field="pdf" ${model.pdf ? "checked" : ""}/>文件</label>
                   <label class="toggle-check"><input type="checkbox" data-field="reasoning" ${model.reasoning ? "checked" : ""}/>推理</label>
                   <label class="toggle-check"><input type="checkbox" data-field="tools" ${model.tools ? "checked" : ""}/>工具</label>
-                  <label class="toggle-check"><input type="checkbox" data-field="structuredOutput" ${model.structuredOutput ? "checked" : ""}/>结构化</label>
-                  <label class="toggle-check"><input type="checkbox" data-field="webSearch" ${model.webSearch ? "checked" : ""}/>联网</label>
-                  <label class="toggle-check"><input type="checkbox" data-field="midConversationSystem" ${model.midConversationSystem ? "checked" : ""}/>系统消息</label>
                 </div></div>
                 <div class="detail-actions">
                   <button type="button" class="btn ghost xs" data-row-action="reset-override">恢复自动</button>
@@ -845,13 +821,8 @@ async function saveOverride(connection, model, detail, button) {
     contextWindow: readNumber("contextWindow"),
     maxOutput: readNumber("maxOutput"),
     vision: read("vision").checked,
-    video: read("video").checked,
-    pdf: read("pdf").checked,
     reasoning: read("reasoning").checked,
     tools: read("tools").checked,
-    structuredOutput: read("structuredOutput").checked,
-    webSearch: read("webSearch").checked,
-    midConversationSystem: read("midConversationSystem").checked,
   };
   const overrides = { ...(connection.overrides || {}), [model.id]: patch };
   try {
