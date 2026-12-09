@@ -94,7 +94,7 @@ test("normalizeLimits clamps the output cap to the token ceiling", () => {
   assert.equal(normalizeLimits({ maxOutput: -5 }).maxOutput, 0);
 });
 
-test("stateFromConfig restores input modalities and model capabilities", () => {
+test("stateFromConfig restores flat model capabilities and modalities", () => {
   const state = stateFromConfig({
     $schema: "./modelport.schema.json",
     version: 2,
@@ -110,19 +110,12 @@ test("stateFromConfig restores input modalities and model capabilities", () => {
             name: "M1",
             contextWindow: 128000,
             maxOutput: 16000,
-            capabilities: {
-              vision: true,
-              reasoning: true,
-              tools: true,
-              video: true,
-              pdf: true,
-              structuredOutput: true,
-              webSearch: true,
-            },
-            modalities: { input: ["text", "image", "video", "file"], output: ["text"] },
+            vision: true,
+            reasoning: true,
+            tools: true,
+            input: ["text", "image", "video", "file"],
+            output: ["text"],
             reasoningEfforts: ["low", "high"],
-            nativeVision: true,
-            provenance: { contextWindow: "provider", capabilities: { vision: "manual" } },
           },
         ],
       },
@@ -137,13 +130,13 @@ test("stateFromConfig restores input modalities and model capabilities", () => {
   assert.equal(model.webSearch, undefined);
   assert.deepEqual(model.modalities, { input: ["text", "image", "video", "file"], output: ["text"] });
   assert.deepEqual(model.reasoningEfforts, ["low", "high"]);
-  assert.equal(model.sources.tools, "provider");
+  assert.equal(model.sources.tools, "config");
   assert.equal(model.sources.video, undefined);
   assert.equal(model.sources.pdf, undefined);
   assert.equal(model.sources.structuredOutput, undefined);
-  assert.equal(model.sources.vision, "manual");
+  assert.equal(model.sources.vision, "config");
   assert.equal(model.confidence.webSearch, undefined);
-  assert.equal(model.hasOverrides, true);
+  assert.equal(model.hasOverrides, false);
 });
 
 test("updateDshProviders replaces providers with exactly the selected set", () => {
@@ -328,12 +321,11 @@ test("capability badges keep identical labels across all capability states", () 
   assert.deepEqual(labels({ vision: true, reasoning: true, tools: true }), expected);
   assert.deepEqual(labels({ vision: false, reasoning: false, tools: false }), expected);
   assert.deepEqual(labels({ vision: null, reasoning: null, tools: undefined }), expected);
-  assert.deepEqual(labels({ vision: true, nativeVision: true, sources: { vision: "manual" } }), expected);
 });
 
 test("capability badges highlight only active capabilities", () => {
   const classes = (model) => capabilityBadges(model).map((badge) => badge.cls);
-  assert.deepEqual(classes({ vision: true, reasoning: true, tools: true, nativeVision: true }), [
+  assert.deepEqual(classes({ vision: true, reasoning: true, tools: true }), [
     "on",
     "reason",
     "on",
@@ -343,8 +335,8 @@ test("capability badges highlight only active capabilities", () => {
     "none",
     "none",
   ]);
-  assert.deepEqual(classes({ vision: true, nativeVision: false, sources: { vision: "manual" } }), [
-    "forced",
+  assert.deepEqual(classes({ vision: true, sources: { vision: "manual" } }), [
+    "on",
     "none",
     "none",
   ]);

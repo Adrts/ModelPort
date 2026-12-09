@@ -116,7 +116,6 @@ test("discovers OpenAI-compatible models and keeps provider values as-is", async
   assert.equal(vision.contextWindow, 200000);
   assert.equal(vision.maxOutput, 32000);
   assert.equal(vision.vision, true);
-  assert.equal(vision.nativeVision, true);
   assert.equal(vision.reasoning, true);
   assert.equal(vision.tools, true);
   assert.equal(vision.sources.contextWindow, "provider");
@@ -189,7 +188,6 @@ test("vision toggle persists and is exported", async () => {
   assert.equal(updated.status, 200, JSON.stringify(updated.payload));
   const model = updated.payload.connection.models.find((m) => m.id === "mock-text-1");
   assert.equal(model.vision, true);
-  assert.equal(model.nativeVision, null);
   assert.equal(model.sources.vision, "manual");
 
   const planResult = await plan({
@@ -726,18 +724,20 @@ test("ZCode exports provider-declared image support and reasoning levels", async
   });
   assert.equal("optionSpecs" in textRule.config, false);
 
-  // 新能力字段必须写入内部配置，重启后还能重新读取。
+  // 新能力字段必须平铺写入内部配置，重启后还能重新读取。
   const saved = JSON.parse(await readFile(path.join(dataDir, "modelport.json"), "utf8"));
   const savedModel = saved.providers
     .find((p) => p.id === connection.providerId)
     .models.find((m) => m.id === "caps-all");
-  assert.equal(savedModel.capabilities.structuredOutput, undefined);
-  assert.equal(savedModel.capabilities.webSearch, undefined);
-  assert.equal(savedModel.capabilities.video, undefined);
-  assert.equal(savedModel.capabilities.pdf, undefined);
-  assert.equal(savedModel.capabilities.tools, true);
-  assert.deepEqual(savedModel.modalities.input, ["text", "image", "video", "file"]);
+  assert.equal(savedModel.structuredOutput, undefined);
+  assert.equal(savedModel.webSearch, undefined);
+  assert.equal(savedModel.video, undefined);
+  assert.equal(savedModel.pdf, undefined);
+  assert.equal(savedModel.tools, true);
+  assert.deepEqual(savedModel.input, ["text", "image", "video", "file"]);
   assert.deepEqual(savedModel.reasoningEfforts, ["low", "high"]);
+  assert.equal("capabilities" in savedModel, false);
+  assert.equal("modalities" in savedModel, false);
 });
 
 test("parses DeepSeek-style effort levels", async () => {
@@ -1311,40 +1311,35 @@ test("leaves provider-undeclared capabilities empty without name inference", asy
   assert.doesNotMatch(dsh, /maxTokens: 0/);
 });
 
-test("capability provenance survives internal config save and reload", async () => {
+test("manual model edits are written flat into the internal config", async () => {
   const connection = globalThis.openaiConnection;
-  const before = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
-  const visionBefore = before.models.find((m) => m.id === "mock-vision-1");
-  const flatBefore = before.models.find((m) => m.id === "flat-a");
-  assert.equal(visionBefore.sources.contextWindow, "provider");
-  assert.equal(visionBefore.sources.vision, "provider");
-  assert.equal(flatBefore.sources.contextWindow, "provider");
-  assert.equal(flatBefore.sources.vision, undefined);
+  const updated = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: { "mock-text-1": { vision: true, reasoning: true, tools: true } } },
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.payload));
 
   const configFile = path.join(dataDir, "modelport.json");
-  const saved = await request("/api/config", {
-    method: "PUT",
-    body: { text: await readFile(configFile, "utf8") },
-  });
-  assert.equal(saved.status, 200, JSON.stringify(saved.payload));
-
-  let after = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
-  let vision = after.models.find((m) => m.id === "mock-vision-1");
-  let flat = after.models.find((m) => m.id === "flat-a");
-  assert.equal(vision.sources.contextWindow, "provider");
-  assert.equal(vision.sources.vision, "provider");
-  assert.equal(flat.sources.contextWindow, "provider");
-  assert.equal(flat.sources.vision, undefined);
+  const savedDoc = JSON.parse(await readFile(configFile, "utf8"));
+  const savedProvider = savedDoc.providers.find((p) => p.id === connection.providerId);
+  const savedModel = savedProvider.models.find((m) => m.id === "mock-text-1");
+  assert.equal(savedModel.vision, true);
+  assert.equal(savedModel.reasoning, true);
+  assert.equal(savedModel.tools, true);
+  assert.equal("capabilities" in savedModel, false);
+  assert.equal("modalities" in savedModel, false);
+  assert.equal("provenance" in savedModel, false);
+  assert.equal("nativeVision" in savedModel, false);
+  assert.equal("discoveredAt" in savedProvider, false);
 
   const reloaded = await request("/api/config/reload", { method: "POST", body: {} });
   assert.equal(reloaded.status, 200, JSON.stringify(reloaded.payload));
-  after = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
-  vision = after.models.find((m) => m.id === "mock-vision-1");
-  flat = after.models.find((m) => m.id === "flat-a");
-  assert.equal(vision.sources.contextWindow, "provider");
-  assert.equal(vision.sources.vision, "provider");
-  assert.equal(flat.sources.contextWindow, "provider");
-  assert.equal(flat.sources.vision, undefined);
+  const after = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
+  const model = after.models.find((m) => m.id === "mock-text-1");
+  assert.equal(model.vision, true);
+  assert.equal(model.reasoning, true);
+  assert.equal(model.tools, true);
+  assert.equal(model.sources.vision, "config");
 });
 
 test("maintains a human-readable internal config and reloads edits", async () => {
