@@ -1437,12 +1437,6 @@ textarea:disabled {
   border-color: color-mix(in srgb, var(--purple) 26%, transparent);
 }
 
-.cap.forced {
-  color: var(--amber);
-  background: var(--amber-soft);
-  border-color: color-mix(in srgb, var(--amber) 30%, transparent);
-}
-
 .cap.none {
   opacity: 0.55;
 }

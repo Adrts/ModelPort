@@ -93,10 +93,6 @@
           },
           "description": "可选的自定义请求头。"
         },
-        "discoveredAt": {
-          "type": "string",
-          "description": "最近一次从提供商发现模型的时间（ISO 8601）。"
-        },
         "models": {
           "type": "array",
           "items": {
@@ -130,39 +126,27 @@
           "maximum": 20000000,
           "description": "最大输出 tokens；提供商未声明时省略。"
         },
-        "capabilities": {
-          "type": "object",
-          "description": "提供商声明或用户覆盖的能力；未知项省略。",
-          "additionalProperties": false,
-          "properties": {
-            "vision": {
-              "type": "boolean",
-              "description": "是否接受图片输入。"
-            },
-            "reasoning": {
-              "type": "boolean",
-              "description": "是否支持推理/思考。"
-            },
-            "tools": {
-              "type": "boolean",
-              "description": "是否支持工具调用。"
-            }
-          }
+        "vision": {
+          "type": "boolean",
+          "description": "是否接受图片输入；提供商未声明时省略。"
         },
-        "modalities": {
-          "type": "object",
-          "description": "提供商声明的输入/输出模态（text、image、video、file 等）；未知时省略。",
-          "additionalProperties": false,
-          "properties": {
-            "input": {
-              "type": "array",
-              "items": { "type": "string" }
-            },
-            "output": {
-              "type": "array",
-              "items": { "type": "string" }
-            }
-          }
+        "reasoning": {
+          "type": "boolean",
+          "description": "是否支持推理/思考；提供商未声明时省略。"
+        },
+        "tools": {
+          "type": "boolean",
+          "description": "是否支持工具调用；提供商未声明时省略。"
+        },
+        "input": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "输入模态（text、image、video、file 等）；未知时省略。"
+        },
+        "output": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "输出模态（text、image 等）；未知时省略。"
         },
         "reasoningEfforts": {
           "type": "array",
@@ -170,28 +154,6 @@
             "type": "string"
           },
           "description": "可选的推理强度枚举；未知时省略。"
-        },
-        "nativeVision": {
-          "type": "boolean",
-          "description": "提供商是否原生声明多模态；用于区分“用户手动关闭”与“未声明”。"
-        },
-        "provenance": {
-          "type": "object",
-          "description": "非提供商来源标记；未列出的字段视为 provider。",
-          "additionalProperties": false,
-          "properties": {
-            "contextWindow": { "type": "string", "enum": ["provider", "manual", "config"] },
-            "maxOutput": { "type": "string", "enum": ["provider", "manual", "config"] },
-            "capabilities": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "vision": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "reasoning": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "tools": { "type": "string", "enum": ["provider", "manual", "config"] }
-              }
-            }
-          }
         }
       }
     },

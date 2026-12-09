@@ -62,18 +62,6 @@ export function normalizeAgentOptions(input = {}, warnings = []) {
   return out;
 }
 
-const LIMIT_FIELDS = ["contextWindow", "maxOutput"];
-const CAPABILITY_FIELDS = [
-  "vision",
-  "reasoning",
-  "tools",
-];
-const SOURCE_VALUES = ["provider", "manual", "config"];
-
-function asObject(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
 function normalizeModel(raw, providerId, warnings) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     warnings.push(`${providerId}: 忽略了无效的模型条目。`);
@@ -97,50 +85,32 @@ function normalizeModel(raw, providerId, warnings) {
     ? Math.min(output, Math.max(1024, Math.floor(contextWindow / 2)))
     : output;
 
-  const caps = asObject(raw.capabilities);
-  const capabilities = {};
-  for (const key of CAPABILITY_FIELDS) {
-    if (typeof caps[key] === "boolean") capabilities[key] = caps[key];
-  }
+  // 能力字段平铺在模型对象上；只读取当前格式。
+  const vision = typeof raw.vision === "boolean" ? raw.vision : undefined;
+  const reasoning = typeof raw.reasoning === "boolean" ? raw.reasoning : undefined;
+  const tools = typeof raw.tools === "boolean" ? raw.tools : undefined;
 
-  const modalities = (() => {
-    const source = asObject(raw.modalities);
-    const input = Array.isArray(source.input)
-      ? [...new Set(source.input.filter((x) => typeof x === "string"))]
-      : null;
-    const outputModalities = Array.isArray(source.output)
-      ? [...new Set(source.output.filter((x) => typeof x === "string"))]
-      : null;
-    return input || outputModalities
-      ? { ...(input ? { input } : {}), ...(outputModalities ? { output: outputModalities } : {}) }
-      : null;
-  })();
+  const readList = (key) => {
+    const value = Array.isArray(raw[key]) ? raw[key] : null;
+    return value ? [...new Set(value.filter((x) => typeof x === "string"))] : null;
+  };
+  const input = readList("input");
+  const outputModalities = readList("output");
   const reasoningEfforts = Array.isArray(raw.reasoningEfforts)
     ? [...new Set(raw.reasoningEfforts.filter((x) => typeof x === "string"))]
     : [];
-
-  const provenance = {};
-  const prov = asObject(raw.provenance);
-  for (const key of LIMIT_FIELDS) {
-    if (SOURCE_VALUES.includes(prov[key])) provenance[key] = prov[key];
-  }
-  const provCaps = asObject(prov.capabilities);
-  const capProvenance = {};
-  for (const key of CAPABILITY_FIELDS) {
-    if (SOURCE_VALUES.includes(provCaps[key])) capProvenance[key] = provCaps[key];
-  }
-  if (Object.keys(capProvenance).length) provenance.capabilities = capProvenance;
 
   return {
     id,
     name,
     ...(contextWindow !== null ? { contextWindow } : {}),
     ...(maxOutput !== null ? { maxOutput } : {}),
-    ...(Object.keys(capabilities).length ? { capabilities } : {}),
-    ...(modalities ? { modalities } : {}),
+    ...(vision !== undefined ? { vision } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(tools !== undefined ? { tools } : {}),
+    ...(input ? { input } : {}),
+    ...(outputModalities ? { output: outputModalities } : {}),
     ...(reasoningEfforts.length ? { reasoningEfforts } : {}),
-    ...(typeof raw.nativeVision === "boolean" ? { nativeVision: raw.nativeVision } : {}),
-    ...(Object.keys(provenance).length ? { provenance } : {}),
   };
 }
 
@@ -204,7 +174,6 @@ function normalizeProvider(raw, usedIds, warnings) {
     baseUrl,
     ...(apiKeyEnv ? { apiKeyEnv } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
-    ...(raw.discoveredAt ? { discoveredAt: String(raw.discoveredAt) } : {}),
     models,
   };
 }
@@ -291,33 +260,21 @@ export function configFromState(state) {
     for (const raw of connection.models || []) {
       if (raw.type && raw.type !== "chat") continue;
       const model = applyOverrides(raw, connection.overrides?.[raw.id]);
-      const capabilities = {};
-      for (const key of CAPABILITY_FIELDS) {
-        if (typeof model[key] === "boolean") capabilities[key] = model[key];
-      }
-      const provenance = {};
-      for (const key of LIMIT_FIELDS) {
-        const source = model.sources?.[key];
-        if (source === "manual" || source === "config") provenance[key] = source;
-      }
-      const capProvenance = {};
-      for (const key of CAPABILITY_FIELDS) {
-        const source = model.sources?.[key];
-        if (source === "manual" || source === "config") capProvenance[key] = source;
-      }
-      if (Object.keys(capProvenance).length) provenance.capabilities = capProvenance;
+      const input = Array.isArray(model.modalities?.input) ? model.modalities.input : null;
+      const output = Array.isArray(model.modalities?.output) ? model.modalities.output : null;
       models.push({
         id: model.id,
         name: model.displayName || prettyModelName(model.id),
         ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}),
         ...(model.maxOutput != null ? { maxOutput: model.maxOutput } : {}),
-        ...(Object.keys(capabilities).length ? { capabilities } : {}),
-        ...(model.modalities ? { modalities: model.modalities } : {}),
+        ...(typeof model.vision === "boolean" ? { vision: model.vision } : {}),
+        ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
+        ...(typeof model.tools === "boolean" ? { tools: model.tools } : {}),
+        ...(input ? { input } : {}),
+        ...(output ? { output } : {}),
         ...(Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length
           ? { reasoningEfforts: model.reasoningEfforts }
           : {}),
-        ...(typeof model.nativeVision === "boolean" ? { nativeVision: model.nativeVision } : {}),
-        ...(Object.keys(provenance).length ? { provenance } : {}),
       });
     }
     providers.push({
@@ -327,7 +284,6 @@ export function configFromState(state) {
       baseUrl: connection.baseUrl,
       ...(connection.keyEnv ? { apiKeyEnv: connection.keyEnv } : {}),
       ...(connection.headers && Object.keys(connection.headers).length ? { headers: connection.headers } : {}),
-      ...(connection.lastDiscovery?.at ? { discoveredAt: connection.lastDiscovery.at } : {}),
       models,
     });
   }
@@ -354,22 +310,18 @@ export function stateFromConfig(config) {
   const now = nowIso();
   const connections = normalized.providers.map((provider) => {
     const models = provider.models.map((model) => {
-      const caps = asObject(model.capabilities);
-      const prov = asObject(model.provenance);
-      const provCaps = asObject(prov.capabilities);
       const sources = {};
       const confidence = {};
-      const mark = (key, hasValue, source) => {
+      const mark = (key, hasValue) => {
         if (!hasValue) return;
-        sources[key] = SOURCE_VALUES.includes(source) ? source : "provider";
+        sources[key] = "config";
         confidence[key] = "high";
       };
-      mark("contextWindow", model.contextWindow != null, prov.contextWindow);
-      mark("maxOutput", model.maxOutput != null, prov.maxOutput);
-      for (const key of CAPABILITY_FIELDS) {
-        mark(key, typeof caps[key] === "boolean", provCaps[key]);
-      }
-      const estimated = [];
+      mark("contextWindow", model.contextWindow != null);
+      mark("maxOutput", model.maxOutput != null);
+      mark("vision", typeof model.vision === "boolean");
+      mark("reasoning", typeof model.reasoning === "boolean");
+      mark("tools", typeof model.tools === "boolean");
       return {
         id: model.id,
         displayName: model.name || prettyModelName(model.id),
@@ -378,24 +330,24 @@ export function stateFromConfig(config) {
         canonicalId: model.id,
         contextWindow: model.contextWindow ?? null,
         maxOutput: model.maxOutput ?? null,
-        vision: typeof caps.vision === "boolean" ? caps.vision : null,
-        nativeVision: typeof model.nativeVision === "boolean"
-          ? model.nativeVision
-          : typeof caps.vision === "boolean"
-            ? caps.vision
-            : null,
-        reasoning: typeof caps.reasoning === "boolean" ? caps.reasoning : null,
+        vision: model.vision ?? null,
+        reasoning: model.reasoning ?? null,
         reasoningEfforts: model.reasoningEfforts || [],
-        tools: typeof caps.tools === "boolean" ? caps.tools : null,
-        modalities: model.modalities || null,
+        tools: model.tools ?? null,
+        modalities: model.input || model.output
+          ? {
+              ...(model.input ? { input: model.input } : {}),
+              ...(model.output ? { output: model.output } : {}),
+            }
+          : null,
         cost: null,
         createdAt: null,
         ownedBy: null,
         sources,
         confidence,
-        estimated,
+        estimated: [],
         warnings: [],
-        hasOverrides: Object.values(sources).includes("manual"),
+        hasOverrides: false,
       };
     });
     return {
@@ -413,7 +365,7 @@ export function stateFromConfig(config) {
       models,
       overrides: {},
       lastDiscovery: {
-        at: provider.discoveredAt || null,
+        at: null,
         endpoint: provider.baseUrl,
         count: models.length,
         warnings: ["来自内部配置文件"],

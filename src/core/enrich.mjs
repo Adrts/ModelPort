@@ -103,7 +103,6 @@ export function enrichModel(raw) {
     contextWindow,
     maxOutput,
     vision,
-    nativeVision: vision,
     reasoning,
     reasoningEfforts,
     tools,
