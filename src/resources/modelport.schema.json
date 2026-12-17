@@ -48,6 +48,9 @@
         "pi": {
           "$ref": "#/$defs/agentOptions"
         },
+        "omp": {
+          "$ref": "#/$defs/agentOptions"
+        },
         "zcode": {
           "$ref": "#/$defs/agentOptions"
         },

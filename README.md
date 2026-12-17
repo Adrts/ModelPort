@@ -2,7 +2,7 @@
 
 > 填一次地址和密钥，把模型接进你正在用的 AI 编程助手。
 
-ModelPort 是一个**完全在本机运行的桌面软件**。给它一组 **Base URL + API Key**，它会自动发现该服务可用的模型，并为 **OpenCode、MiMo Code、Pi、ZCode、DeepSeek Harness** 生成可直接读取的配置。它不需要安装任何 npm 依赖，也不会上传你的密钥。
+ModelPort 是一个**完全在本机运行的桌面软件**。给它一组 **Base URL + API Key**，它会自动发现该服务可用的模型，并为 **OpenCode、MiMo Code、Pi、Oh My Pi、ZCode、DeepSeek Harness** 生成可直接读取的配置。它不需要安装任何 npm 依赖，也不会上传你的密钥。
 
 桌面界面使用本机原生窗口（Python + Tkinter），不再通过浏览器打开。界面只与本机启动的 Node.js 后端通信，所有模型请求都直接从本机发往你填写的模型服务。
 
@@ -15,6 +15,7 @@ AI 编程助手各自使用不同的模型配置格式：
 - OpenCode 用 `opencode.json(c)`；
 - MiMo Code 用 `mimocode.json(c)`；
 - Pi 用 `models.json`；
+- Oh My Pi（OMP）用 `models.yml`；
 - ZCode 用 `provider_config.json`；
 - DeepSeek Harness 用 `cordis.patch.yml`。
 
@@ -34,9 +35,9 @@ ModelPort 把这件事收敛成一次：
 - **自动发现模型**：支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种常见协议。
 - **能力来自提供商声明**：上下文、输出上限、图片输入、推理、工具调用等字段只采用服务实际返回的数据；没声明的留空，不按模型名字猜。
 - **可以手动修正**：选中模型后点击「编辑能力…」或双击模型行，在对话框中修改上下文、最大输出和各项能力，也可以向提供商发一次最小请求实测。
-- **一次写入多个助手**：可以同时勾选 OpenCode / MiMo Code / Pi / ZCode / DeepSeek Harness；协议不兼容的目标会提前标出。
+- **一次写入多个助手**：可以同时勾选 OpenCode / MiMo Code / Pi / Oh My Pi / ZCode / DeepSeek Harness；协议不兼容的目标会提前标出。
 - **写前预览 + 自动备份 + 一键恢复**：支持差异/完整视图、原生导出文件，预览中的密钥自动打码。
-- **从现有配置导入**：读取本机已有的 OpenCode / MiMo Code / Pi / ZCode 配置，不用重新填 Key。
+- **从现有配置导入**：读取本机已有的 OpenCode / MiMo Code / Pi / Oh My Pi / ZCode 配置，不用重新填 Key。
 - **提供商随时可改**：名称、地址、协议、密钥、请求头都能编辑；改协议或地址后需要重新发现模型。
 - **纯本地**：界面和本地服务都在本机运行，不联网查模型目录，密钥不上传。
 
@@ -55,10 +56,11 @@ ModelPort 把这件事收敛成一次：
 | **OpenCode**（V2） | `~/.config/opencode/opencode.json(c)` | 用本次选中的提供商和模型替换 `providers`，其他设置保留 | 明文 / 环境变量 / 不写 |
 | **MiMo Code** | `~/.config/mimocode/mimocode.json(c)`（或 `config.json`） | 用本次选中的提供商和模型替换 `provider`，其他设置保留 | 明文 / 环境变量 / 不写 |
 | **Pi**（1.7+） | `~/.pi/agent/models.json` | 用本次选中的提供商和模型替换 `providers`，不改 `settings.json` | 明文 / 环境变量 / 不写 |
+| **Oh My Pi**（OMP） | `~/.omp/agent/models.yml`（或 `models.yaml`） | 用本次选中的提供商和模型替换 `providers`（键为连接显示名称，保留大小写），保留其他顶层设置与未知字段，不改 `config.yml` | 明文 / 环境变量 / 不写 |
 | **ZCode** | `~/.zcode/v2/provider_config.json` | 用本次选中的提供商和模型替换自定义 `providerRules` 与模型规则；官方 builtin/account、bigmodel 条目保留 | 明文 / 不写 |
 | **DeepSeek Harness** | `~/.dsh/profiles/<profile>/cordis.patch.yml` | 只改 `llm-pi-ai` 条目的 `providers`，未选中的模型会被移除 | 环境变量 / 不写 |
 
-> **重要：写入会替换提供商/模型列表。** OpenCode、MiMo Code、Pi、ZCode 和 DSH 都会以本次选择为准，替换对应配置文件中的提供商和模型列表；未选中的提供商会从这些文件里移除。ZCode 的官方 builtin/account、bigmodel 等条目属于框架设置，会原样保留。如果原文件里还有要保留的提供商，请先把它们导入 ModelPort（DSH 暂不支持导入），并在第二步一起勾选；同时保持「写入前备份现有文件」开启。
+> **重要：写入会替换提供商/模型列表。** OpenCode、MiMo Code、Pi、Oh My Pi、ZCode 和 DSH 都会以本次选择为准，替换对应配置文件中的提供商和模型列表；未选中的提供商会从这些文件里移除。ZCode 的官方 builtin/account、bigmodel 等条目属于框架设置，会原样保留。如果原文件里还有要保留的提供商，请先把它们导入 ModelPort（DSH 暂不支持导入），并在第二步一起勾选；同时保持「写入前备份现有文件」开启。
 
 ### 支持的协议
 
@@ -73,6 +75,7 @@ ModelPort 把这件事收敛成一次：
 ### 各助手的补充说明
 
 - **OpenCode**：写入 V2 的 `providers` 格式；仍在使用 V1 `provider` 结构的配置，请先按官方指南迁移到 V2。导入功能可以读取旧配置，但写入使用 V2 结构。
+- **Oh My Pi**：写入默认 profile 的 `~/.omp/agent/models.yml`（或已有的 `models.yaml`），命名 profile 位于 `~/.omp/profiles/<name>/agent/`；`PI_CONFIG_DIR` 改配置根目录名，`PI_CODING_AGENT_DIR` 覆盖默认 profile 的 agent 目录，`OMP_PROFILE`（兼容 `PI_PROFILE`）选择命名 profile，暂不跟随 Linux/macOS 的 XDG 重定向。`providers` 的键使用连接的显示名称并保留大小写（OMP 用该键作为提供商名称；重名时自动加后缀并提示），导入时也会保留原配置中的大小写名称。密钥写法中「环境变量引用」写入裸变量名：OMP 会先把 `apiKey` 当环境变量名，未设置或为空时才把变量名本身当字面密钥，所以必须在启动 OMP 前设置该变量；「不写密钥」会写入 `auth: none` 并保留已有 `oauth` 登录设置；写入密钥的 Anthropic Messages 提供商会显式写入 `auth: apiKey`，避免 OMP 对自定义 Anthropic 模型默认按 OAuth 风格发包。写回 YAML 会丢失原文件注释（预览会提示），锚点、别名和标签会被拒绝写入。
 - **ZCode**：密钥只能明文写入；配置的 `schemaVersion` 不是 1 时会拒绝写入，以免写坏整份配置。写入实际上下文后，ZCode 的容量判断和自动压缩时机才准确。应用后约一秒自动生效，不需要重启；会移除未选中的自定义提供商和模型规则，官方 builtin/account、bigmodel 等条目原样保留。
 - **DeepSeek Harness**：只接受环境变量引用（`apiKeyEnv`），不会写入明文 Key；请在 DSH 设置/凭据或环境变量中提供对应变量。默认优先使用 `desktop` profile；不存在时会选择第一个已有 `cordis.patch.yml` 的 profile。配置会在下一次请求时读取。
 
@@ -131,7 +134,7 @@ python src/frontend/modelport.py
 
 点击「导出限制与目标选项…」可以设置：
 
-- **密钥写法**：明文写入、环境变量引用或不写密钥；ZCode 只支持明文/不写，DSH 只支持环境变量/不写；
+- **密钥写法**：明文写入、环境变量引用或不写密钥；ZCode 只支持明文/不写，DSH 只支持环境变量/不写；OMP 的环境变量写法写入裸变量名，需在启动 OMP 前设置且保持非空；
 - **自定义配置路径**：配置文件不在默认位置时使用；
 - **导出限制**：最大上下文上限与最大输出上限（0 表示不限制），以及推理、图片输入和工具调用的「跟随 / 开启 / 关闭」三态。这里的调整只影响导出结果，不改动模型原始元数据或逐模型设置。
 
@@ -144,7 +147,7 @@ python src/frontend/modelport.py
 - 左侧是即将写入的文件列表，右侧可以在「差异 / 完整」之间切换；
 - 可以复制打码后的预览、临时显示真实密钥，或把完整配置导出到任意路径；
 - 「返回模型工作区」可随时回到前面的配置界面，已选模型和目标不会丢失；
-- 写入后重启对应助手；Pi 可以执行 `/reload`，ZCode 约一秒内自动生效，DSH 下一次请求会自动读取新配置。
+- 写入后重启对应助手；Pi 可以执行 `/reload`，OMP 需要重启，ZCode 约一秒内自动生效，DSH 下一次请求会自动读取新配置。
 
 > ModelPort 不会替你设置默认模型。写入完成后，请在各个助手内选择要用的模型。
 
@@ -165,10 +168,11 @@ python src/frontend/modelport.py
 
 ## 从现有配置导入
 
-点击菜单「文件 → 导入现有配置」（`Ctrl+I`），ModelPort 会扫描本机已有的 OpenCode / MiMo Code / Pi / ZCode 配置，并列出可导入的提供商。
+点击菜单「文件 → 导入现有配置」（`Ctrl+I`），ModelPort 会扫描本机已有的 OpenCode / MiMo Code / Pi / Oh My Pi / ZCode 配置，并列出可导入的提供商。
 
 - 相同协议和 Base URL 的提供商会自动跳过；
 - 导入后建议点一次「重新发现模型」，刷新模型元数据；
+- Oh My Pi 的 `!command` 密钥命令不会被导入或执行，需要导入后手动填写 Key；导入扫描只读取 `models.yml` / `models.yaml`，不读取待迁移的旧 `models.json`；
 - DSH 配置暂不支持导入；请手动添加提供商，并在目标卡片里指定它的 `cordis.patch.yml`。
 
 ## 常见问题
@@ -182,9 +186,12 @@ python src/frontend/modelport.py
 | 发现到 0 个模型 | 服务可能没有实现 `GET /models`；在高级设置里填「模型发现路径」，或换用支持模型列表的网关。实在没有列表接口时，可先「仅保存」，再到「内部配置」手动补充模型。 |
 | 提供商填错了 | 在左侧列表选中后点中间顶部「编辑」，或直接双击/右键编辑；改协议或地址后需要重新发现模型。 |
 | DSH 写到了错误的 profile | 在目标卡片里填写自定义配置路径，或设置 `DSH_PROFILE` / `DSH_PROFILE_DIR`。 |
+| OMP 写到了错误的 profile | 在目标卡片里填写自定义配置路径，或设置 `PI_CONFIG_DIR` / `PI_CODING_AGENT_DIR` / `OMP_PROFILE`（兼容 `PI_PROFILE`）。 |
+| OMP 提示缺少密钥或 Key 不生效 | OMP 会先把 `apiKey` 当环境变量名：环境变量写法必须保证启动 OMP 前该变量已设置且非空，否则 OMP 会把变量名本身当字面密钥；可改用明文写法，或通过 OMP 自身登录。 |
+| OMP 的 YAML 注释不见了 | 写回 `models.yml` 会重新序列化 YAML，注释会丢失（预览会提示）；其他顶层设置与未知字段会保留。 |
 | DSH 提示缺少凭据 | DSH 只接受环境变量引用；在 DSH 设置/凭据或环境变量中提供对应变量。 |
 | 上下文明显不对 | 选中模型后点击「编辑能力…」手动修改；ModelPort 不会用第三方目录覆盖提供商返回的值。 |
-| 写入后不生效 | 重启智能体；Pi 可执行 `/reload`；ZCode 约一秒内自动生效；DSH 下一次请求会读取新配置。 |
+| 写入后不生效 | 重启智能体；Pi 可执行 `/reload`，OMP 需要重启，ZCode 约一秒内自动生效，DSH 下一次请求会读取新配置。 |
 | Pi 的 Key 不生效 | 如果 Pi 的 `auth.json` 里保存了同一提供商的凭据，它会优先于 `models.json` 中的 `apiKey`；请更新或移除该凭据，或改用环境变量写法。 |
 | ZCode 里看不到写入的模型 | ZCode 约一秒检查一次 `provider_config.json`，文件内容有误会暂时忽略整份个人配置；可在 ZCode 的模型设置里确认提供商是否存在、是否被停用或隐藏。 |
 | ZCode 提示需要登录 | 写入的提供商密钥是明文保存的；若仍出现登录门，请在 ZCode 内完成一次登录，或把默认模型切换为写入的 `<提供商>/<模型>`。 |
@@ -196,17 +203,18 @@ python src/frontend/modelport.py
 - API Key 保存在 `~/.modelport/credentials.json`（POSIX 下权限 600），不会上传；内部配置和状态文件里不保存 Key。
 - 桌面界面只通过本机子进程标准输入/输出（stdio）与 Node 后端通信，JSON 行协议按请求 id 多路复用；不启动 HTTP 服务、不监听 TCP 端口，也不存在本地接口被局域网访问或跨站请求的问题。
 - 预览中的 Key 会打码；备份文件可能包含旧配置里的 Key，请妥善保管 `~/.modelport`。
-- 密钥写法按目标可选：明文写入、环境变量引用、不写。DSH 只接受环境变量引用，不会写明文 Key；ZCode 的密钥只能明文写入。
+- 密钥写法按目标可选：明文写入、环境变量引用、不写。DSH 只接受环境变量引用，不会写明文 Key；ZCode 的密钥只能明文写入。OMP 的环境变量写法写入裸变量名，未设置或为空时 OMP 会把变量名当字面密钥。
 
 ## 已知限制
 
 - 暂不支持 Codex 与 Claude Code。
 - 只支持上述三种通用协议，不直接支持 Google Gemini 原生协议；Gemini 可通过 OpenAI 兼容网关接入。
 - 只写入对话模型；发现到的非对话模型不会写入智能体配置。
-- 只写用户级配置，不自动写项目级配置（如 `.opencode/`、`.mimocode/`、`.pi/`）。
+- 只写用户级配置，不自动写项目级配置（如 `.opencode/`、`.mimocode/`、`.pi/`、`.omp/`）。
 - 为安全起见，写入路径必须在当前用户主目录（或 `AMC_HOME`）内。
 - 模型能力不按名称推断，缺少的字段留空，可手动补全。
 - 写入 OpenCode / MiMo Code 的 JSONC 配置时，原文件中的注释会丢失；其余设置会保留。
+- 写入 Oh My Pi 的 `models.yml` 时会重新序列化 YAML，原文件注释会丢失；包含锚点、别名或标签的 YAML 会被拒绝写入；暂不支持 OMP 在 Linux/macOS 上的 XDG 目录重定向。
 - 备份与凭据都是本机明文文件（权限受控），不是加密保险库。
 
 ## 进阶
@@ -237,7 +245,9 @@ node src/cli.mjs --backend
 | `AMC_HOME` | 覆盖“用户主目录”，主要用于测试或特殊安装 |
 | `XDG_CONFIG_HOME` | 覆盖 OpenCode / MiMo Code 的配置根 |
 | `MIMOCODE_HOME` | 覆盖 MiMo Code profile 根（全局配置在其 `config/` 下） |
-| `PI_CODING_AGENT_DIR` | 覆盖 Pi agent 目录 |
+| `PI_CODING_AGENT_DIR` | 覆盖 Pi 的 agent 目录，以及 OMP 默认 profile 的 agent 目录（默认 `~/.omp/agent`） |
+| `PI_CONFIG_DIR` | 覆盖 OMP 配置根目录名（默认 `.omp`） |
+| `OMP_PROFILE` / `PI_PROFILE` | 选择 OMP 命名 profile（位于 `<root>/profiles/<name>/agent/`；`OMP_PROFILE` 优先） |
 | `DSH_HOME` / `DSH_PROFILE` / `DSH_PROFILE_DIR` | DSH 配置根、profile 名或 profile 目录 |
 | `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` | 覆盖 ZCode 个人配置（`provider_config.json`）的位置，与 ZCode 自身的同名变量一致 |
 
@@ -303,6 +313,7 @@ npm run test:fast
 - OpenCode：[Providers](https://opencode.ai/docs/providers/)、[Migrate from V1](https://opencode.ai/docs/migrate-v1/)、[Models](https://opencode.ai/docs/models/)
 - MiMo Code：[配置文件](https://mimo.xiaomi.com/zh/mimocode/config-files)、[模型与提供商](https://mimo.xiaomi.com/zh/mimocode/models-provider)
 - Pi 1.7：[Models](https://pi.dev/docs/models)、[Providers](https://pi.dev/docs/providers)、[pi 仓库](https://github.com/earendil-works/pi)
+- Oh My Pi：[官网](https://omp.sh)、[仓库](https://github.com/can1357/oh-my-pi)、[模型与提供商配置](https://github.com/can1357/oh-my-pi/blob/main/docs/models.md)
 - ZCode：[文档](https://zcode.z.ai)、[配置说明](https://zcode.z.ai/docs/configuration)
 - DeepSeek Harness：[仓库](https://github.com/deepseek-ai/deepseek-harness)、`@deepseek-ai/dsh-llm-pi-ai`
 
@@ -312,4 +323,4 @@ GPL-3.0-or-later。详见 [LICENSE](LICENSE)。
 
 ---
 
-**ModelPort** 不隶属于 OpenAI、Anthropic、OpenCode、MiMo、Pi、Z.ai/ZCode 或 DeepSeek 项目。所有产品名和商标归其各自所有者。
+**ModelPort** 不隶属于 OpenAI、Anthropic、OpenCode、MiMo、Pi、Oh My Pi、Z.ai/ZCode 或 DeepSeek 项目。所有产品名和商标归其各自所有者。

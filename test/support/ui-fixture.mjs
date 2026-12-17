@@ -21,6 +21,11 @@ process.env.AMC_DATA_DIR = dataDir;
 process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
 // ZCode 桌面端会向子进程注入该变量；夹具必须指向临时 home，避免读到真实配置。
 process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = path.join(home, ".zcode", "v2", "provider_config.json");
+// OMP 沿用 Pi 的环境变量名；显式固定到临时 home，避免读到宿主机真实配置。
+process.env.PI_CONFIG_DIR = ".omp";
+delete process.env.PI_CODING_AGENT_DIR;
+delete process.env.OMP_PROFILE;
+delete process.env.PI_PROFILE;
 
 const mock = await startMockProvider();
 const core = await createCore();

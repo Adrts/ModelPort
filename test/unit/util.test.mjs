@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import {
   discoveryUrl,
   normalizeBaseUrl,
@@ -16,6 +17,8 @@ import { capabilityBadges } from "../../src/core/cap-badges.mjs";
 import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
 import { applyCapabilityModes, normalizeCapabilityModes } from "../../src/core/capability-modes.mjs";
 import { normalizeLimits, stateFromConfig } from "../../src/core/modelport-config.mjs";
+import { parseYaml, stringifyYaml } from "../../src/core/yaml.mjs";
+import { configPaths } from "../../src/core/paths.mjs";
 
 test("resolveModelLimits writes context when output is missing", () => {
   const applied = resolveModelLimits({ contextWindow: 128000, maxOutput: null }, {});
@@ -453,4 +456,159 @@ test("capability modes only override explicit on/off choices", () => {
   assert.equal("webSearch" in next, false);
   assert.notEqual(next, model);
   assert.equal(model.vision, true);
+});
+
+test("parseYaml reads OMP-style YAML block and flow values", () => {
+  const source = [
+    "---",
+    "# header",
+    "modelRoles:",
+    "  default: old/model # inline",
+    "providers:",
+    "  gateway:",
+    "    baseUrl: https://gateway.example/v1",
+    "    api: openai-completions",
+    "    apiKey: \"!echo secret\"",
+    "    headers:",
+    "      X-Team: infra",
+    "      X-Note: |",
+    "        line one",
+    "        # kept literal",
+    "        line three",
+    "      X-Color: red#not-comment",
+    "    models:",
+    "      - id: m1",
+    "        name: 'It''s a model'",
+    "        input: [text, image]",
+    "        contextWindow: 128000",
+    "        cost: { input: 2.5, output: 10, cacheRead: 1.25 }",
+    "      -",
+    "        id: m2",
+    "        name: \"Quoted # hash\"",
+    "    empty:",
+    "    list: []",
+    "flag: true",
+    "count: 0x10",
+    "ratio: 1.5e2",
+    "nothing: ~",
+    "...",
+  ].join("\r\n");
+  const { value, hadComments } = parseYaml(`\uFEFF${source}`, { label: "test.yml" });
+  assert.equal(hadComments, true);
+  assert.equal(value.modelRoles.default, "old/model");
+  const provider = value.providers.gateway;
+  assert.equal(provider.baseUrl, "https://gateway.example/v1");
+  assert.equal(provider.api, "openai-completions");
+  assert.equal(provider.apiKey, "!echo secret");
+  assert.equal(provider.headers["X-Team"], "infra");
+  assert.equal(provider.headers["X-Note"], "line one\n# kept literal\nline three\n");
+  assert.equal(provider.headers["X-Color"], "red#not-comment");
+  assert.equal(provider.models[0].id, "m1");
+  assert.equal(provider.models[0].name, "It's a model");
+  assert.deepEqual(provider.models[0].input, ["text", "image"]);
+  assert.equal(provider.models[0].contextWindow, 128000);
+  assert.deepEqual(provider.models[0].cost, { input: 2.5, output: 10, cacheRead: 1.25 });
+  assert.equal(provider.models[1].id, "m2");
+  assert.equal(provider.models[1].name, "Quoted # hash");
+  assert.equal(provider.empty, null);
+  assert.deepEqual(provider.list, []);
+  assert.equal(value.flag, true);
+  assert.equal(value.count, 16);
+  assert.equal(value.ratio, 150);
+  assert.equal(value.nothing, null);
+
+  const clean = parseYaml("providers:\n  p:\n    models: []\n", { label: "clean.yml" });
+  assert.equal(clean.hadComments, false);
+  assert.deepEqual(clean.value, { providers: { p: { models: [] } } });
+  assert.equal(parseYaml("note: >-\n  first\n  second\n\n  third\n").value.note, "first second\nthird");
+  assert.equal(parseYaml("name: a:b\nurl: \"http://x/#frag\"\n").value.name, "a:b");
+  assert.equal(parseYaml("url: \"http://x/#frag\"\n").value.url, "http://x/#frag");
+});
+
+test("stringifyYaml round-trips models with safe quoting", () => {
+  const doc = {
+    providers: {
+      "Gateway Chat": {
+        baseUrl: "https://gateway.example/v1",
+        api: "openai-completions",
+        apiKey: "!echo secret",
+        headers: { "X-Team": "infra: platform", "X-Empty": "" },
+        models: [
+          {
+            id: "mock-vision-1",
+            name: "Model: One",
+            reasoning: true,
+            input: ["text", "image"],
+            supportsTools: false,
+            contextWindow: 200000,
+            maxTokens: 32000,
+            cost: { input: 1.5, output: 10, cacheRead: 0, cacheWrite: 0 },
+          },
+        ],
+      },
+    },
+    weird: ["true", "123", "0x10", "- dash", "a: b", "#tag", "@home", "...", "yes", "a\nb"],
+    emptyObject: {},
+    emptyArray: [],
+    nullValue: null,
+  };
+  const text = stringifyYaml(doc);
+  assert.match(text, /"Gateway Chat":/);
+  assert.match(text, /apiKey: "!echo secret"/);
+  assert.match(text, /name: "Model: One"/);
+  assert.match(text, /X-Empty: ""/);
+  const parsed = parseYaml(text, { label: "roundtrip.yml" });
+  assert.equal(parsed.hadComments, false);
+  assert.deepEqual(parsed.value, doc);
+  assert.equal(stringifyYaml(parsed.value), text);
+});
+
+test("parseYaml rejects anchors, aliases, tags and malformed input", () => {
+  const inputs = [
+    "providers:\n  a: &base\n    baseUrl: x\n",
+    "providers:\n  a: *base\n",
+    "providers:\n  a: !!str x\n",
+    "tags: [&a x]\n",
+    "providers:\n\ta: 1\n",
+    "providers:\n  a: 1\n b: 2\n",
+    "name: \"unterminated\n",
+    "name: \"\\q\"\n",
+    "name: \"x\" y\n",
+    "list: [a, b\n",
+  ];
+  for (const input of inputs) {
+    assert.throws(() => parseYaml(input, { label: "bad.yml" }), /bad\.yml 解析失败/, input);
+  }
+});
+
+test("configPaths resolves Oh My Pi env overrides and profiles", () => {
+  const home = path.resolve("D:/tmp/modelport-home");
+  const plain = configPaths(home, {});
+  assert.equal(plain.omp.dir, path.join(home, ".omp", "agent"));
+  assert.equal(plain.omp.models, path.join(home, ".omp", "agent", "models.yml"));
+  assert.equal(plain.omp.modelsYaml, path.join(home, ".omp", "agent", "models.yaml"));
+
+  const renamed = configPaths(home, { PI_CONFIG_DIR: ".omp-dev" });
+  assert.equal(renamed.omp.models, path.join(home, ".omp-dev", "agent", "models.yml"));
+
+  const customAgent = configPaths(home, { PI_CODING_AGENT_DIR: path.join(home, "custom-agent") });
+  assert.equal(customAgent.omp.dir, path.join(home, "custom-agent"));
+
+  const profiled = configPaths(home, {
+    PI_CONFIG_DIR: ".omp-dev",
+    OMP_PROFILE: "work",
+    PI_PROFILE: "ignored",
+    PI_CODING_AGENT_DIR: path.join(home, "custom-agent"),
+  });
+  assert.equal(profiled.omp.dir, path.join(home, ".omp-dev", "profiles", "work", "agent"));
+  assert.equal(profiled.omp.models, path.join(home, ".omp-dev", "profiles", "work", "agent", "models.yml"));
+
+  const piProfile = configPaths(home, { PI_PROFILE: "legacy" });
+  assert.equal(piProfile.omp.dir, path.join(home, ".omp", "profiles", "legacy", "agent"));
+  const emptyOmpProfile = configPaths(home, { OMP_PROFILE: "", PI_PROFILE: "legacy" });
+  assert.equal(emptyOmpProfile.omp.dir, path.join(home, ".omp", "agent"));
+  const invalidProfile = configPaths(home, { OMP_PROFILE: "Bad/Name" });
+  assert.equal(invalidProfile.omp.dir, path.join(home, ".omp", "agent"));
+  const explicitDefault = configPaths(home, { OMP_PROFILE: "default" });
+  assert.equal(explicitDefault.omp.dir, path.join(home, ".omp", "agent"));
 });
