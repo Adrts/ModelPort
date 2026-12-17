@@ -9,8 +9,8 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "start": "node src/cli.mjs",
-    "dev": "node --watch src/cli.mjs",
+    "start": "python src/frontend/modelport.py",
+    "dev": "python src/frontend/modelport.py",
     "test": "node --test test/unit/util.test.mjs test/e2e/api.test.mjs",
     "test:fast": "node --test --test-isolation=none test/unit/util.test.mjs test/e2e/api.test.mjs"
   }

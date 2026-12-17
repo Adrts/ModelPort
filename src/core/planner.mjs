@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFile, chmod, mkdir, rm, rmdir } from "node:fs/promises";
 import {
   readFileSync,
@@ -20,6 +20,34 @@ import { unifiedDiff } from "./diff.mjs";
 import { maskSecretText, nowIso, UserError, writeFileAtomic } from "./util.mjs";
 
 const PLAN_TTL_MS = 30 * 60 * 1000;
+
+function contentHash(text) {
+  return text == null ? null : createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function readCurrentContent(filePath) {
+  try {
+    return readFileSync(filePath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function connectionSnapshot(connection, apiKey) {
+  return JSON.stringify({
+    providerId: connection.providerId,
+    label: connection.label,
+    protocol: connection.protocol,
+    baseUrl: connection.baseUrl,
+    headers: connection.headers || {},
+    discoverPath: connection.discoverPath || "",
+    keyEnv: connection.keyEnv || "",
+    apiKey: apiKey || "",
+    models: connection.models || [],
+    overrides: connection.overrides || {},
+  });
+}
 
 function whichSync(command, env = process.env) {
   const pathValue = env.PATH || env.Path || "";
@@ -184,6 +212,13 @@ export class Planner {
     const createdAt = nowIso();
     const targets = [];
     const files = [];
+    const headerOwnership = {};
+    const sourceFingerprint = Object.fromEntries(
+      entries.map((entry) => [
+        entry.connection.id,
+        contentHash(connectionSnapshot(entry.connection, entry.apiKey)),
+      ]),
+    );
     const usedPaths = new Map();
 
     for (const requested of requestedTargets) {
@@ -240,6 +275,9 @@ export class Planner {
       }
 
       const targetEntries = compatible.map((entry) => ({ ...entry, models: [...entry.models] }));
+      headerOwnership[adapter.id] = Object.fromEntries(
+        targetEntries.map((entry) => [entry.providerId, Object.keys(entry.connection.headers || {})]),
+      );
 
       const readCache = new Map();
       const ctx = {
@@ -260,6 +298,7 @@ export class Planner {
           return value;
         },
         entries: targetEntries,
+        managedHeaders: this.store.get().headerOwnership?.[adapter.id] || {},
         options,
         limits,
         reasoningMode,
@@ -295,7 +334,7 @@ export class Planner {
           continue;
         }
         usedPaths.set(file.path, adapter.name);
-        const existing = file.existing ?? ctx.readFile(file.path);
+        const existing = ctx.readFile(file.path);
         const keys = targetEntries.map((e) => e.apiKey).filter(Boolean);
         const existingMasked = maskSecretText(existing || "", keys);
         const masked = maskSecretText(file.content, keys);
@@ -313,6 +352,7 @@ export class Planner {
           format: file.format || "text",
           status,
           exists: Boolean(existing),
+          baselineHash: contentHash(existing),
           content: file.content,
           contentMasked: masked,
           diff,
@@ -354,11 +394,18 @@ export class Planner {
       createdAt,
       expiresAt: new Date(Date.now() + PLAN_TTL_MS).toISOString(),
       targets,
-      files: files.map(({ content, ...rest }) => rest),
+      files: files.map(({ content, baselineHash, ...rest }) => rest),
       summary,
       home: this.home,
     };
-    this.plans.set(planId, { ...plan, files, createdAtMs: Date.now() });
+    this.plans.set(planId, {
+      ...plan,
+      files,
+      headerOwnership,
+      sourceFingerprint,
+      createdAtMs: Date.now(),
+      consumedAt: null,
+    });
     this.#prunePlans();
     return plan;
   }
@@ -389,11 +436,48 @@ export class Planner {
 
   async apply(planId, { targetIds = null, backup = true } = {}) {
     const plan = this.getPlan(planId);
+    if (plan.consumedAt) {
+      throw new UserError("该预览已经应用过，请重新生成预览后再试。", {
+        code: "plan_consumed",
+        status: 409,
+      });
+    }
+    for (const [connectionId, expected] of Object.entries(plan.sourceFingerprint || {})) {
+      const connection = this.store.connection(connectionId);
+      const current = connection && contentHash(connectionSnapshot(connection, this.vault.resolve(connection, this.env)));
+      if (!connection || current !== expected) {
+        throw new UserError("提供商配置在生成预览后已发生变化，请重新生成配置预览后再应用。", {
+          code: "plan_stale",
+          status: 409,
+          details: { connectionId },
+        });
+      }
+    }
     const allowedTargets = targetIds ? new Set(targetIds) : null;
+    const selectedFiles = plan.files.filter((file) => !allowedTargets || allowedTargets.has(file.targetId));
+    // Preflight every selected file before touching any of them, so a stale
+    // file cannot leave a half-applied set of configs behind.
+    for (const file of selectedFiles) {
+      let current;
+      try {
+        current = readCurrentContent(file.path);
+      } catch (error) {
+        throw new UserError(`无法检查文件 ${file.displayPath || file.path}：${error.message}`, {
+          code: "plan_stale",
+          status: 409,
+        });
+      }
+      if (contentHash(current) !== file.baselineHash) {
+        throw new UserError(`文件在生成预览后已发生变化：${file.displayPath || file.path}。请重新生成配置预览后再应用。`, {
+          code: "plan_stale",
+          status: 409,
+          details: { fileId: file.id, path: file.path },
+        });
+      }
+    }
     const results = [];
     const backupRecords = [];
-    for (const file of plan.files) {
-      if (allowedTargets && !allowedTargets.has(file.targetId)) continue;
+    for (const file of selectedFiles) {
       if (file.status === "unchanged") {
         results.push({ ...file, applied: false, reason: "内容未变化" });
         continue;
@@ -410,17 +494,25 @@ export class Planner {
         results.push({ ...file, applied: false, error: error.message });
       }
     }
-    if (backupRecords.length) {
+    plan.consumedAt = nowIso();
+    const appliedTargets = new Set(results.filter((result) => result.applied).map((result) => result.targetId));
+    if (backupRecords.length || appliedTargets.size) {
       await this.store.mutate((state) => {
-        state.backups.push(...backupRecords);
-        state.backups = state.backups.slice(-200);
+        if (backupRecords.length) {
+          state.backups.push(...backupRecords);
+          state.backups = state.backups.slice(-200);
+        }
+        if (!state.headerOwnership || typeof state.headerOwnership !== "object") state.headerOwnership = {};
+        for (const targetId of appliedTargets) {
+          if (plan.headerOwnership?.[targetId]) state.headerOwnership[targetId] = plan.headerOwnership[targetId];
+        }
       });
-      this.#pruneBackupFiles();
+      if (backupRecords.length) this.#pruneBackupFiles();
     }
     return {
       planId,
       appliedAt: nowIso(),
-      results: results.map(({ content, contentMasked, diff, ...rest }) => rest),
+      results: results.map(({ content, contentMasked, diff, baselineHash, ...rest }) => rest),
     };
   }
 
@@ -495,12 +587,17 @@ export class Planner {
       safety = await this.#backupFile(file, `restore:${backupId}`);
     }
     await writeFileAtomic(record.originalPath, content, { mode: 0o600 });
-    if (safety) {
-      await this.store.mutate((state) => {
+    await this.store.mutate((state) => {
+      if (safety) {
         state.backups.push(safety);
         state.backups = state.backups.slice(-200);
-      });
-    }
+      }
+      // The restored content may contain arbitrary headers; stop treating the
+      // previous ModelPort-owned header names as removable until the next apply.
+      if (state.headerOwnership && typeof state.headerOwnership === "object") {
+        delete state.headerOwnership[record.targetId];
+      }
+    });
     return { restored: record, safety };
   }
 

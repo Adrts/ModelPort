@@ -69,7 +69,7 @@
  */
 import { parseJsonc } from "../util.mjs";
 import { targetMetadata } from "../targets.mjs";
-import { PROTOCOLS, formattedCost, resolveModelLimits, targetBaseUrl } from "./shared.mjs";
+import { PROTOCOLS, formattedCost, mergeHeaders, resolveModelLimits, targetBaseUrl } from "./shared.mjs";
 
 function choosePaths(ctx) {
   const base = ctx.configPaths.pi;
@@ -148,20 +148,18 @@ export const piAdapter = {
         provider.apiKey = entry.apiKey;
         warnings.add("API Key 会以明文写入 Pi 的 models.json，请勿提交到公开仓库。");
       }
-      if (Object.keys(entry.connection.headers || {}).length) {
-        provider.headers = { ...(existing.headers || {}), ...entry.connection.headers };
-      }
-      const byId = new Map();
-      const existingModels = Array.isArray(existing.models) ? existing.models : [];
-      for (const model of existingModels) {
-        if (model && typeof model.id === "string") byId.set(model.id, model);
-      }
-      for (const model of entry.models) {
+      const headers = mergeHeaders(
+        existing.headers,
+        entry.connection.headers,
+        ctx.managedHeaders?.[entry.providerId],
+      );
+      if (Object.keys(headers).length) provider.headers = headers;
+      else delete provider.headers;
+      provider.models = entry.models.map((model) => {
         const built = buildModel(model, ctx.includeCosts, ctx.limits);
         if (built.capped) cappedCount += 1;
-        byId.set(model.id, { ...(byId.get(model.id) || {}), ...built.entry });
-      }
-      provider.models = [...byId.values()];
+        return built.entry;
+      });
       modelsDoc.providers[entry.providerId] = provider;
     }
 
