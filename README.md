@@ -43,9 +43,13 @@ ModelPort 把这件事收敛成一次：
 
 ## 运行环境
 
-- **Node.js 20+**：用于本地模型发现与配置导出后端。Windows 便携版已自带 `runtime\node.exe`。
-- **Python 3.10+（带 Tkinter）**：用于显示原生桌面窗口。系统安装 Python 时默认自带 Tkinter；也可以在 `runtime\pythonw.exe` 放置随包 Python。
+从源码运行时需要：
+
+- **Node.js 20+**：用于本地模型发现与配置导出后端。
+- **Python 3.10+（带 Tkinter）**：用于显示原生桌面窗口。系统安装 Python 时默认自带 Tkinter。
 - 不使用任何 npm / pip 第三方包。
+
+使用打包好的便携版时，目标电脑**不需要安装 Python 和 Node.js**：桌面可执行文件已内嵌 Python + Tkinter 运行时，`runtime/` 已自带 Node.js 运行时（Windows 为 `runtime\node.exe`，Linux 为 `runtime/node`）。
 
 ## 支持哪些助手
 
@@ -81,13 +85,13 @@ ModelPort 把这件事收敛成一次：
 
 ## 快速开始
 
-### 方式一：Windows 便携版
+### 方式一：免安装便携版（Windows / Linux）
 
-1. 获取 `ModelPort-portable-win-x64.zip`（发布包或自行打包，见文末）；
-2. 解压到任意目录；
-3. 双击 `start.cmd`。
+**Windows**：获取 `ModelPort-portable-win-x64.zip`（发布包或自行打包，见文末），解压到任意目录，双击 `ModelPort.exe`。
 
-便携版已自带 Node.js；目标电脑需要安装 Python 3.10+（带 Tkinter）。如果希望完全免安装，也可以把 Python 运行时放到 `runtime\pythonw.exe`。
+**Linux**：获取 `ModelPort-portable-linux-x64.tar.gz`，解压到任意目录，运行 `./ModelPort`。
+
+便携版同时自带 Python/Tkinter 桌面运行时和 Node.js 后端运行时，目标电脑不需要安装 Python 或 Node.js。
 
 ### 方式二：从源码运行
 
@@ -179,8 +183,8 @@ python src/frontend/modelport.py
 
 | 现象 | 处理 |
 | --- | --- |
-| 启动时提示找不到 Python | 安装 Python 3.10+（带 Tkinter），或把 Python 放到 `runtime\pythonw.exe`。 |
-| 启动时提示找不到 Node.js | 安装 Node.js 20+，或使用自带 `runtime\node.exe` 的 Windows 便携版。 |
+| 启动时提示找不到 Python | 源码运行需安装 Python 3.10+（带 Tkinter）；打包后的便携版已内嵌 Python/Tkinter，不需要另装。 |
+| 启动时提示找不到 Node.js | 源码运行需安装 Node.js 20+；便携版请确认 `runtime\node.exe`（Windows）或 `runtime/node`（Linux）与 `ModelPort` 可执行文件位于同一目录。 |
 | `HTTP 401/403` | API Key 错误或没有该模型的权限；确认 Key 没有多余空格。 |
 | `HTTP 404` | Base URL 多半多了或少了 `/v1`；改地址后重新发现。 |
 | 发现到 0 个模型 | 服务可能没有实现 `GET /models`；在高级设置里填「模型发现路径」，或换用支持模型列表的网关。实在没有列表接口时，可先「仅保存」，再到「内部配置」手动补充模型。 |
@@ -278,13 +282,44 @@ node src/cli.mjs --backend
 
 ### 自行打包便携版
 
-ModelPort 零 npm 依赖，便携包只需带上项目文件与 Node 运行时（Python 运行时可选）：
+打包脚本会把桌面界面用 PyInstaller 打成可执行文件（内嵌 Python + Tkinter），并把 Node.js 运行时与后端源码一起放入包中。目标电脑无需安装 Python 或 Node.js。
+
+**Windows x64**（在 Windows 上执行；构建机需要 Python 3.10+ 带 Tkinter）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build-portable.ps1
 ```
 
-生成 `dist/ModelPort-portable-win-x64.zip`，目标电脑解压后双击 `start.cmd` 即可，不用安装 Node.js（目标电脑需要 Python 3.10+，或在包内 `runtime\pythonw.exe` 提供 Python）。固定 Node 版本用 `-NodeVersion 22.11.0`，使用本地离线包用 `-NodeZip C:\path\node.zip`。目前只打 `win-x64`。
+生成 `dist\ModelPort-portable-win-x64.zip`，解压后双击 `ModelPort.exe` 即可。
+
+可选参数：
+
+- `-NodeVersion 24.11.0`：固定 Node.js 版本；
+- `-NodeZip C:\path\node-vX-win-x64.zip`：使用本地离线 Node 压缩包；
+- `-Python C:\Python312\python.exe`：指定构建用 Python。
+
+**Linux x64**（在 Linux 上执行；构建机需要 Python 3.10+ 带 Tkinter、`tar`/`xz`）：
+
+```bash
+chmod +x build-portable.sh
+./build-portable.sh
+```
+
+生成 `dist\ModelPort-portable-linux-x64.tar.gz`，解压后运行 `./ModelPort`。
+
+可选参数：
+
+- `--node-version 24.11.0`：固定 Node.js 版本；
+- `--node-archive /path/node-vX-linux-x64.tar.xz`：使用本地离线 Node 压缩包；
+- `--python /path/to/python3`：指定构建用 Python。
+
+打包说明：
+
+- 首次打包会在项目目录创建隔离的构建虚拟环境（`.venv/`）并安装 PyInstaller；应用本身仍然零 pip 依赖，PyInstaller 只在构建期使用。
+- 包布局：`ModelPort.exe` / `ModelPort` + `_internal/`（Python/Tkinter 运行时）+ `runtime/node.exe` / `runtime/node` + `src/`（Node 后端）+ `package.json`。
+- 两个平台不能交叉打包：Windows 包在 Windows 上打，Linux 包在 Linux 上打；目前均只支持 x64。
+- Linux 包请在目标发行版所用或更老的 glibc 环境上构建（PyInstaller 产物依赖构建机的 glibc）；Node.js 官方 Linux 二进制要求 glibc 2.28+。
+- 首次打包需要联网下载 Node.js（或通过参数指定本地压缩包）和 PyInstaller。
 
 ### 开发与测试
 
