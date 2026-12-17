@@ -152,11 +152,6 @@ export const dshAdapter = {
         headers: entry.connection.headers && Object.keys(entry.connection.headers).length ? entry.connection.headers : undefined,
         models,
       });
-      if (ctx.options.keyMode === "literal") {
-        warnings.add(
-          `DSH 的模型配置只接受凭据引用，不会写入明文 Key；请在 DSH 设置/凭据或环境变量中提供 ${entry.envVar}。`,
-        );
-      }
     }
 
     if (cappedCount) {

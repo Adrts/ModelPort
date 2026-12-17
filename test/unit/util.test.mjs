@@ -7,12 +7,12 @@ import {
   stripVersionSuffix,
   maskSecretText,
 } from "../../src/core/util.mjs";
-import { resolveModelLimits, targetBaseUrl } from "../../src/core/adapters/shared.mjs";
+import { mergeHeaders, resolveModelLimits, targetBaseUrl } from "../../src/core/adapters/shared.mjs";
 import { unifiedDiff } from "../../src/core/diff.mjs";
 import { updateDshProviders, yamlScalar } from "../../src/core/yaml-edit.mjs";
 import { isChatModel, prettyModelName } from "../../src/core/heuristics.mjs";
 import { protocolFromPackage } from "../../src/core/importers.mjs";
-import { capabilityBadges } from "../../src/web/cap-badges.mjs";
+import { capabilityBadges } from "../../src/core/cap-badges.mjs";
 import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
 import { applyCapabilityModes, normalizeCapabilityModes } from "../../src/core/capability-modes.mjs";
 import { normalizeLimits, stateFromConfig } from "../../src/core/modelport-config.mjs";
@@ -348,6 +348,28 @@ test("normalizeReasoningMode falls back to follow for invalid values", () => {
   assert.equal(normalizeReasoningMode("follow"), "follow");
   assert.equal(normalizeReasoningMode(undefined), "follow");
   assert.equal(normalizeReasoningMode("bogus"), "follow");
+});
+
+test("mergeHeaders removes previously managed headers but keeps unrelated ones", () => {
+  const merged = mergeHeaders(
+    { "X-Auth": "old", "X-Keep": "1", "X-Manual": "manual" },
+    { "x-keep": "2" },
+    ["x-auth", "x-keep"],
+  );
+  assert.deepEqual(merged, { "X-Manual": "manual", "x-keep": "2" });
+  assert.deepEqual(mergeHeaders({ "X-Manual": "manual" }, {}, ["x-auth"]), { "X-Manual": "manual" });
+});
+
+test("updateDshProviders refuses inline config and providers mappings", () => {
+  const base = "- id: llm-pi-ai\n  name: \"@deepseek-ai/dsh-llm-pi-ai\"\n  config:\n";
+  assert.throws(
+    () => updateDshProviders(`${base}    providers: {}\n    other: keep\n`, []),
+    /providers.*内联写法/,
+  );
+  assert.throws(
+    () => updateDshProviders("- id: llm-pi-ai\n  name: \"@deepseek-ai/dsh-llm-pi-ai\"\n  config: {}\n", []),
+    /config.*内联写法/,
+  );
 });
 
 test("applyReasoningMode overrides reasoning on a copy and clears efforts when off", () => {

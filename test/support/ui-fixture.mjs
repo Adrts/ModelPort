@@ -1,12 +1,13 @@
 /**
- * Local UI fixture used for visual checks during development.
- * Starts the mock provider, seeds a connection, and keeps ModelPort running.
+ * Local data fixture used for visual checks during development.
+ * Seeds a temporary ModelPort data directory with a mock provider and prints
+ * the paths; the desktop UI can be pointed at the same AMC_HOME/AMC_DATA_DIR.
  */
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startMockProvider } from "./mock-provider.mjs";
-import { startServer } from "../../src/server/app.mjs";
+import { createCore } from "../../src/server/app.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const base = path.join(root, ".tmp", "ui-fixture");
@@ -22,32 +23,14 @@ process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
 process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = path.join(home, ".zcode", "v2", "provider_config.json");
 
 const mock = await startMockProvider();
-const app = await startServer({ port: Number(process.env.UI_FIXTURE_PORT || 3899), open: false });
-const headers = { "x-amc-token": app.token, "content-type": "application/json" };
-const response = await fetch(`${app.url}/api/connections`, {
-  method: "POST",
-  headers,
-  body: JSON.stringify({
-    label: "Mock Provider",
-    protocol: "openai-chat",
-    baseUrl: `${mock.url}/v1`,
-    apiKey: "test-key",
-  }),
+const core = await createCore();
+const created = await core.dispatch("POST", "/api/connections", {
+  label: "Mock Provider",
+  protocol: "openai-chat",
+  baseUrl: `${mock.url}/v1`,
+  apiKey: "test-key",
 });
-const { connection } = await response.json();
-const discovered = await fetch(`${app.url}/api/connections/${connection.id}/discover`, {
-  method: "POST",
-  headers,
-  body: "{}",
-});
-const result = await discovered.json();
-console.log(JSON.stringify({ url: app.url, token: app.token, home, models: result.count }));
-
-const shutdown = async () => {
-  await app.close();
-  await mock.close();
-  process.exit(0);
-};
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
-await new Promise(() => {});
+const connection = created.payload.connection;
+const discovered = await core.dispatch("POST", `/api/connections/${connection.id}/discover`, {});
+console.log(JSON.stringify({ home, dataDir, mockUrl: mock.url, models: discovered.payload.count }));
+await mock.close();
