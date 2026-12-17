@@ -13,7 +13,7 @@ export function emptyState() {
     preferences: {
       selection: {},
       agents: {},
-      limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
+      limits: { maxOutput: 0, maxContext: 0, contextMode: "input", contextIncludesOutput: true },
     },
     settings: {
       backupBeforeWrite: true,
@@ -42,7 +42,7 @@ export class Store {
         preferences: {
           selection: {},
           agents: {},
-          limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
+          limits: { maxOutput: 0, maxContext: 0, contextMode: "input", contextIncludesOutput: true },
           ...(parsed.preferences || {}),
         },
         settings: { ...emptyState().settings, ...(parsed.settings || {}) },

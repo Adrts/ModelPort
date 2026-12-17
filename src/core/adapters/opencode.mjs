@@ -130,15 +130,17 @@ function buildProvider(entry, options, includeCosts, limits, warnings, managedHe
   }
   const models = {};
   let cappedCount = 0;
+  let contextCappedCount = 0;
   for (const model of entry.models) {
     const key = opencodeModelKey(model.id);
     const applied = resolveModelLimits(model, limits);
     if (applied.capped) cappedCount += 1;
+    if (applied.contextCapped) contextCappedCount += 1;
     const next = {
       modelID: model.id,
       name: model.displayName,
       limit: {
-        ...(applied.rawContext !== null ? { context: applied.rawContext } : {}),
+        ...(applied.contextWindow !== null ? { context: applied.contextWindow } : {}),
         ...(applied.maxOutput !== null ? { output: applied.maxOutput } : {}),
       },
       capabilities: opencodeCapabilities(model),
@@ -152,9 +154,14 @@ function buildProvider(entry, options, includeCosts, limits, warnings, managedHe
     }
     models[key] = next;
   }
+  if (contextCappedCount) {
+    warnings.add(
+      `已按最大上下文上限 ${limits?.maxContext} 截断 ${contextCappedCount} 个模型的 limit.context。`,
+    );
+  }
   if (cappedCount) {
     warnings.add(
-      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型；limit.context 写提供商原值，limit.output 写有效输出。`,
+      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型的 limit.output。`,
     );
   }
   provider.models = models;

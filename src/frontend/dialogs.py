@@ -116,12 +116,18 @@ class ConfigDialog(BaseDialog):
         root.grid_columnconfigure(0, weight=1)
 
         label(root, "内部配置", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(
+        config_subtitle = label(
             root,
             "人类可读的单一事实来源；导出时再转换成 OpenCode / MiMo Code / Pi / ZCode / DeepSeek Harness 的格式。",
             9,
             MUTED,
-        ).grid(row=1, column=0, sticky="w", pady=(2, 10))
+            wraplength=px(560),
+        )
+        config_subtitle.grid(row=1, column=0, sticky="w", pady=(px(2), px(8)))
+        root.bind(
+            "<Configure>",
+            lambda e: config_subtitle.configure(wraplength=max(px(160), e.width)),
+        )
 
         meta = card(root, padx=12, pady=9)
         meta.grid(row=2, column=0, sticky="ew", pady=(0, 10))
@@ -173,7 +179,7 @@ class ConfigDialog(BaseDialog):
         hbar.grid(row=1, column=0, sticky="ew")
         text = loaded.get("text") or (
             '{\n  "$schema": "./modelport.schema.json",\n  "version": 2,\n  "providers": [],\n'
-            '  "limits": { "maxOutput": 0, "contextMode": "input", "contextIncludesOutput": true },\n'
+            '  "limits": { "maxOutput": 0, "maxContext": 0, "contextMode": "input", "contextIncludesOutput": true },\n'
             '  "selection": {},\n  "agents": {}\n}\n'
         )
         self.editor.insert("1.0", text)
@@ -192,7 +198,7 @@ class ConfigDialog(BaseDialog):
         self.reload_btn.pack(side="right", padx=(6, 0))
         secondary_button(footer, "复制路径", lambda: self._copy_path(loaded)).pack(side="right", padx=(6, 0))
         secondary_button(footer, "关闭", self.close).pack(side="right")
-        label(footer, "修改配置后会自动重建侧边栏与页面。", 8, FAINT).pack(side="left")
+        label(footer, "保存后自动重建界面。", 8, FAINT).pack(side="left")
 
     def _copy_path(self, loaded):
         copy_to_clipboard(self.top, loaded.get("path", ""))
@@ -356,7 +362,7 @@ class ImportDialog(BaseDialog):
                 (str(cand.get("protocol", "")), BLUE, BLUE_SOFT),
                 (f"{cand.get('modelCount', 0)} 个模型", MUTED, BG),
                 (
-                    str(cand.get("keyHint") or "已保存密钥") if cand.get("hasKey") else "无 Key",
+                    "已保存密钥" if cand.get("hasKey") else "无 Key",
                     ACCENT_DARK if cand.get("hasKey") else WARNING,
                     ACCENT_SOFT if cand.get("hasKey") else WARNING_SOFT,
                 ),
@@ -609,10 +615,15 @@ class RevealDialog(BaseDialog):
 
 class ShortcutsDialog(BaseDialog):
     def __init__(self, app, app_info: dict):
-        super().__init__(app, "快捷键与关于", 560, 520, resizable=False)
+        super().__init__(app, "快捷键与关于", 560, 520)
         root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=20, pady=18)
-        label(root, "快捷键", 14, TEXT, True).pack(anchor="w")
+        root.pack(fill="both", expand=True, padx=px(20), pady=px(18))
+        root.grid_rowconfigure(0, weight=1)
+        root.grid_columnconfigure(0, weight=1)
+        scroll = ScrollableFrame(root, bg=BG)
+        scroll.grid(row=0, column=0, sticky="nsew")
+        body = scroll.inner
+        label(body, "快捷键", 14, TEXT, True).pack(anchor="w")
         rows = [
             ("Ctrl + K", "打开命令面板（跳转 / 搜索）"),
             ("Ctrl + 1", "返回模型工作区"),
@@ -623,32 +634,34 @@ class ShortcutsDialog(BaseDialog):
             ("Ctrl + Enter", "在预览工作区应用配置"),
             ("Esc", "关闭当前对话框"),
         ]
-        table = card(root, padx=14, pady=10)
-        table.pack(fill="x", pady=(10, 16))
+        table = card(body, padx=14, pady=10)
+        table.pack(fill="x", pady=(px(10), px(14)))
         for key, desc in rows:
             row = tk.Frame(table, bg=CARD)
-            row.pack(fill="x", pady=3)
+            row.pack(fill="x", pady=px(3))
             mono_label(row, key, 9, ACCENT_DARK, True, bg=CARD, width=22).pack(side="left")
             label(row, desc, 9, MUTED, bg=CARD).pack(side="left")
 
-        label(root, "关于 ModelPort", 12, TEXT, True).pack(anchor="w")
+        label(body, "关于 ModelPort", 12, TEXT, True).pack(anchor="w")
         info = (
             f"版本 v{app_info.get('version', '')}\n"
             f"本地服务：{app_info.get('home', '')}\n"
             f"数据目录：{app_info.get('dataDir', '')}\n"
             f"运行环境：Node {app_info.get('runtime', '')}"
         )
-        about = card(root, padx=14, pady=10)
-        about.pack(fill="x", pady=(8, 16))
-        label(about, info, 9, MUTED, bg=CARD, justify="left").pack(anchor="w")
+        about = card(body, padx=14, pady=10)
+        about.pack(fill="x", pady=(px(8), px(12)))
+        label(about, info, 9, MUTED, bg=CARD, wraplength=px(440)).pack(anchor="w")
         label(
-            root,
+            body,
             "所有请求都从本机直接发往你填写的模型服务，不经过任何第三方服务器。",
             9,
             FAINT,
-            wraplength=500,
+            wraplength=px(440),
         ).pack(anchor="w")
-        primary_button(root, "关闭", self.close).pack(side="right", pady=(18, 0))
+        footer = tk.Frame(root, bg=BG)
+        footer.grid(row=1, column=0, sticky="ew", pady=(px(10), 0))
+        primary_button(footer, "关闭", self.close).pack(side="right")
 
 class ProviderDialog(BaseDialog):
     """Modal provider editor used by the desktop workbench."""
@@ -671,19 +684,22 @@ class ProviderDialog(BaseDialog):
 
         root = tk.Frame(self.top, bg=BG)
         root.pack(fill="both", expand=True, padx=px(20), pady=px(16))
-        label(root, "编辑提供商" if self.editing else "添加提供商", 14, TEXT, True).pack(anchor="w")
+        root.grid_rowconfigure(2, weight=1)
+        root.grid_columnconfigure(0, weight=1)
+        label(root, "编辑提供商" if self.editing else "添加提供商", 14, TEXT, True).grid(row=0, column=0, sticky="w")
         label(
             root,
             "修改连接信息；更改协议或地址后会清空已发现的模型。" if self.editing
             else "填写地址和密钥后，可立即测试并获取模型。密钥仅保存在本机。",
-            9,
-            MUTED,
-        ).pack(anchor="w", pady=(2, px(12)))
+            9, MUTED, wraplength=px(520),
+        ).grid(row=1, column=0, sticky="w", pady=(px(3), px(10)))
 
-        form = card(root, padx=14, pady=12)
-        form.pack(fill="both", expand=True)
+        self.form_scroll = ScrollableFrame(root, bg=BG)
+        self.form_scroll.grid(row=2, column=0, sticky="nsew")
+        form = card(self.form_scroll.inner, padx=14, pady=12)
+        form.pack(fill="x", pady=(0, px(4)), padx=px(2))
         inner = tk.Frame(form, bg=CARD)
-        inner.pack(fill="both", expand=True)
+        inner.pack(fill="x")
 
         row = tk.Frame(inner, bg=CARD)
         row.pack(fill="x", pady=(0, px(8)))
@@ -747,12 +763,12 @@ class ProviderDialog(BaseDialog):
         label(self.advanced_frame, "例如 /v1/models，留空按协议自动拼接。", 8, FAINT, bg=CARD).pack(anchor="w")
 
         self.error_label = tk.Label(
-            inner, text="", font=font(9), bg=CARD, fg=DANGER, anchor="w", justify="left", wraplength=px(520),
+            inner, text="", font=font(9), bg=CARD, fg=DANGER, anchor="w", justify="left", wraplength=px(500),
         )
         self.error_label.pack(fill="x", pady=(px(6), 0))
 
         footer = tk.Frame(root, bg=BG)
-        footer.pack(fill="x", pady=(px(12), 0))
+        footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
         self.cancel_btn = secondary_button(footer, "取消", self.close)
         self.cancel_btn.pack(side="right")
         self.save_only_btn = secondary_button(footer, "仅保存", lambda: self._save(False))
@@ -813,12 +829,12 @@ class ProviderDialog(BaseDialog):
             conn = self.app.connection_by_id(self.editing_id) or {}
             self.key_label.configure(text="API Key（留空保持不变）")
             if conn.get("hasKey"):
-                hint = f"已保存 {conn.get('keyHint') or ''}，留空保持不变。"
+                hint = "已保存密钥，留空保持不变。"
             else:
                 hint = "该提供商尚未保存密钥。"
         else:
             self.key_label.configure(text="API Key")
-            hint = "留空则使用无鉴权端点。保存后界面只显示掩码。"
+            hint = "留空则使用无鉴权端点；密钥仅保存在本机。"
         self.key_hint.configure(text=hint)
 
     def _apply_key_visibility(self):
@@ -936,34 +952,53 @@ class ExportOptionsDialog(BaseDialog):
         self._updating = False
         root = tk.Frame(self.top, bg=BG)
         root.pack(fill="both", expand=True, padx=px(18), pady=px(14))
-        root.grid_rowconfigure(1, weight=1)
+        root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
 
         label(root, "导出限制与目标选项", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(
+        export_subtitle = label(
             root,
-            "最大输出上限与能力导出只影响生成结果；目标密钥写法与自定义路径按助手分别保存。",
-            9, MUTED, wraplength=px(640),
-        ).grid(row=0, column=0, sticky="w", pady=(px(24), px(8)))
+            "最大输出/上下文上限与能力导出只影响生成结果；目标密钥写法与自定义路径按助手分别保存。",
+            9, MUTED, wraplength=px(560),
+        )
+        export_subtitle.grid(row=1, column=0, sticky="w", pady=(px(4), px(8)))
+        root.bind(
+            "<Configure>",
+            lambda e: export_subtitle.configure(wraplength=max(px(160), e.width)),
+        )
 
         scroll = ScrollableFrame(root, bg=BG)
-        scroll.grid(row=1, column=0, sticky="nsew")
+        scroll.grid(row=2, column=0, sticky="nsew")
         body = scroll.inner
 
         # ---------------- export limits
         limits = card(body, padx=12, pady=10)
         limits.pack(fill="x", padx=px(4), pady=px(4))
         label(limits, "导出限制", 10, TEXT, True, bg=CARD).pack(anchor="w")
-        row = tk.Frame(limits, bg=CARD)
-        row.pack(fill="x", pady=(px(6), px(4)))
-        label(row, "最大输出上限（0 = 不限制）", 8, MUTED, True, bg=CARD).pack(side="left")
-        self.max_output_var = tk.StringVar(value=str(app.limits.get("maxOutput") or 0) if int(app.limits.get("maxOutput") or 0) > 0 else "")
-        self.max_entry = entry(row, self.max_output_var, width=12)
-        self.max_entry.pack(side="left", padx=(px(8), px(6)))
+        limits_grid = tk.Frame(limits, bg=CARD)
+        limits_grid.pack(fill="x", pady=(px(6), px(4)))
+        limits_grid.grid_columnconfigure(2, weight=1)
+        label(limits_grid, "最大上下文上限（0 = 不限制）", 8, MUTED, True, bg=CARD).grid(
+            row=0, column=0, sticky="w", pady=(0, px(4))
+        )
+        self.max_context_var = tk.StringVar(value=self._limit_text(app.limits.get("maxContext")))
+        self.max_context_entry = entry(limits_grid, self.max_context_var, width=12)
+        self.max_context_entry.grid(row=0, column=1, sticky="w", padx=(px(8), px(6)), pady=(0, px(4)))
+        self.max_context_entry.bind("<FocusOut>", self._commit_max_context)
+        self.max_context_entry.bind("<Return>", self._commit_max_context)
+        self.context_preview = label(limits_grid, "", 8, FAINT, bg=CARD)
+        self.context_preview.grid(row=0, column=2, sticky="w", pady=(0, px(4)))
+
+        label(limits_grid, "最大输出上限（0 = 不限制）", 8, MUTED, True, bg=CARD).grid(
+            row=1, column=0, sticky="w"
+        )
+        self.max_output_var = tk.StringVar(value=self._limit_text(app.limits.get("maxOutput")))
+        self.max_entry = entry(limits_grid, self.max_output_var, width=12)
+        self.max_entry.grid(row=1, column=1, sticky="w", padx=(px(8), px(6)))
         self.max_entry.bind("<FocusOut>", self._commit_max_output)
         self.max_entry.bind("<Return>", self._commit_max_output)
-        self.max_preview = label(row, "", 8, FAINT, bg=CARD)
-        self.max_preview.pack(side="left")
+        self.max_preview = label(limits_grid, "", 8, FAINT, bg=CARD)
+        self.max_preview.grid(row=1, column=2, sticky="w")
 
         cap_row = tk.Frame(limits, bg=CARD)
         cap_row.pack(fill="x", pady=(px(2), 0))
@@ -990,9 +1025,10 @@ class ExportOptionsDialog(BaseDialog):
                 self.tools_var = var
         label(
             limits,
-            "0 = 输出不限制；能力调整只影响本次导出，不改动模型原始元数据与逐模型覆盖项。",
+            "0 = 不限制；能力调整只影响本次导出，不改动模型原始元数据与逐模型覆盖项。",
             8, FAINT, bg=CARD,
         ).pack(anchor="w", pady=(px(5), 0))
+        self._refresh_context_preview()
         self._refresh_max_preview()
 
         # ---------------- per-target options
@@ -1035,35 +1071,51 @@ class ExportOptionsDialog(BaseDialog):
             tcard._vars = (key_var, path_var, key_combo, path_entry)
 
         footer = tk.Frame(root, bg=BG)
-        footer.grid(row=2, column=0, sticky="ew", pady=(px(10), 0))
+        footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
         label(footer, "修改会立即保存并在下次生成预览时生效。", 8, FAINT).pack(side="left")
         primary_button(footer, "关闭", self.close).pack(side="right")
+
+    @staticmethod
+    def _limit_text(value):
+        try:
+            number = int(value or 0)
+        except (TypeError, ValueError):
+            number = 0
+        return str(number) if number > 0 else ""
+
+    def _refresh_context_preview(self):
+        cap = int(self.app.limits.get("maxContext") or 0)
+        self.context_preview.configure(text=(f"上下文 ≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
 
     def _refresh_max_preview(self):
         cap = int(self.app.limits.get("maxOutput") or 0)
         self.max_preview.configure(text=(f"输出 ≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
 
-    def _commit_max_output(self, _event=None):
+    def _commit_limit(self, key, var, refresh):
         if self._updating:
             return
-        raw = self.max_output_var.get().strip()
+        raw = var.get().strip()
         try:
             value = int(raw) if raw else 0
         except ValueError:
-            self.max_output_var.set(str(self.app.limits.get("maxOutput") or 0) if int(self.app.limits.get("maxOutput") or 0) > 0 else "")
+            var.set(self._limit_text(self.app.limits.get(key)))
             return
         value = max(0, min(value, 20_000_000))
         desired = str(value) if value > 0 else ""
-        if self.max_output_var.get() != desired:
-            self.max_output_var.set(desired)
-        if value != int(self.app.limits.get("maxOutput") or 0):
-            self.app.limits = {
-                "maxOutput": value,
-                "contextMode": self.app.limits.get("contextMode", "input"),
-                "contextIncludesOutput": self.app.limits.get("contextIncludesOutput", True),
-            }
+        if var.get() != desired:
+            var.set(desired)
+        if value != int(self.app.limits.get(key) or 0):
+            limits = dict(self.app.limits)
+            limits[key] = value
+            self.app.limits = limits
             self.app.handle_options_changed(refresh_models=True)
-        self._refresh_max_preview()
+        refresh()
+
+    def _commit_max_context(self, _event=None):
+        self._commit_limit("maxContext", self.max_context_var, self._refresh_context_preview)
+
+    def _commit_max_output(self, _event=None):
+        self._commit_limit("maxOutput", self.max_output_var, self._refresh_max_preview)
 
     def _commit_mode(self, var, options, handler):
         if self._updating:
@@ -1129,15 +1181,16 @@ class ModelDialog(BaseDialog):
 
         root = tk.Frame(self.top, bg=BG)
         root.pack(fill="both", expand=True, padx=px(18), pady=px(14))
-        root.grid_rowconfigure(1, weight=1)
+        root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
         label(root, "模型能力", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(root, f"{connection.get('label') or connection.get('id')} · {self.model_id}", 9, MUTED).grid(
-            row=0, column=0, sticky="w", pady=(px(24), px(8))
-        )
+        label(
+            root, f"{connection.get('label') or connection.get('id')} · {self.model_id}",
+            9, MUTED, wraplength=px(500),
+        ).grid(row=1, column=0, sticky="w", pady=(px(4), px(8)))
 
         body = card(root, padx=14, pady=12)
-        body.grid(row=1, column=0, sticky="nsew")
+        body.grid(row=2, column=0, sticky="nsew")
         inner = tk.Frame(body, bg=CARD)
         inner.pack(fill="both", expand=True)
         inner.grid_columnconfigure(0, weight=1, uniform="mf")
@@ -1170,7 +1223,20 @@ class ModelDialog(BaseDialog):
         warnings = model.get("warnings") or []
         if warnings:
             label(inner, "⚠ " + "；".join(str(w) for w in warnings), 8, WARNING, bg=CARD,
-                  wraplength=px(600)).grid(row=2, column=0, columnspan=3, sticky="w", pady=(px(8), 0))
+                  wraplength=px(500)).grid(row=2, column=0, columnspan=3, sticky="w", pady=(px(8), 0))
+        raw_ctx = model.get("contextWindow")
+        try:
+            ctx_val_int = int(raw_ctx) if raw_ctx is not None else None
+        except (TypeError, ValueError):
+            ctx_val_int = None
+        ctx_cap = int(app.limits.get("maxContext") or 0)
+        if ctx_val_int is None:
+            ctx_effective = ctx_cap if ctx_cap > 0 else None
+            ctx_capped = False
+        elif ctx_cap > 0 and ctx_val_int > ctx_cap:
+            ctx_effective, ctx_capped = ctx_cap, True
+        else:
+            ctx_effective, ctx_capped = ctx_val_int, False
         out_val = model.get("maxOutput")
         cap = int(app.limits.get("maxOutput") or 0)
         try:
@@ -1185,21 +1251,30 @@ class ModelDialog(BaseDialog):
         else:
             effective, capped = out_val_int, False
         notes = (
-            f"导出限制：上下文 {format_tokens(model.get('contextWindow'))} / 输出 {format_tokens(effective)}"
-            + (f"（已按上限 {format_tokens(cap)} 截断）" if capped else "")
+            f"导出限制：上下文 {format_tokens(ctx_effective)}" + (" ↓" if ctx_capped else "")
+            + f" / 输出 {format_tokens(effective)}" + (" ↓" if capped else "")
         )
-        label(inner, notes, 8, FAINT, bg=CARD).grid(row=3, column=0, columnspan=3, sticky="w", pady=(px(6), 0))
+        cut_notes = []
+        if ctx_capped:
+            cut_notes.append(f"上下文按上限 {format_tokens(ctx_cap)} 截断")
+        if capped:
+            cut_notes.append(f"输出按上限 {format_tokens(cap)} 截断")
+        if cut_notes:
+            notes += "（" + "；".join(cut_notes) + "）"
+        label(inner, notes, 8, FAINT, bg=CARD, wraplength=px(500)).grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(px(6), 0)
+        )
         label(
             inner, "测试会向提供商发送一次最小请求，可能产生少量费用。", 8, FAINT, bg=CARD,
         ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(px(2), 0))
 
         self.result_label = tk.Label(
-            inner, text="", font=font(8), bg=CARD, fg=MUTED, anchor="w", justify="left", wraplength=px(600),
+            inner, text="", font=font(8), bg=CARD, fg=MUTED, anchor="w", justify="left", wraplength=px(500),
         )
         self.result_label.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(px(6), 0))
 
         footer = tk.Frame(root, bg=BG)
-        footer.grid(row=2, column=0, sticky="ew", pady=(px(10), 0))
+        footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
         self.close_btn = secondary_button(footer, "关闭", self.close)
         self.close_btn.pack(side="right")
         self.chat_btn = secondary_button(footer, "测试对话", lambda: self._probe("chat"))

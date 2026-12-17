@@ -34,6 +34,7 @@ from theme import (
     mono,
     px,
 )
+from backend import ApiError
 from page_models import ModelsMixin
 from page_review import ReviewMixin
 from page_targets import TargetsMixin
@@ -58,8 +59,14 @@ def normalize_limits(raw) -> dict:
     except (TypeError, ValueError):
         max_out = 0
     max_out = max(0, min(max_out, 20_000_000))
+    try:
+        max_ctx = int(raw.get("maxContext") or 0)
+    except (TypeError, ValueError):
+        max_ctx = 0
+    max_ctx = max(0, min(max_ctx, 20_000_000))
     return {
         "maxOutput": max_out,
+        "maxContext": max_ctx,
         "contextMode": "window" if raw.get("contextMode") == "window" else "input",
         "contextIncludesOutput": raw.get("contextIncludesOutput", True) is not False,
     }
@@ -109,6 +116,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self._updating_detail = False
         self._updating_providers = False
         self._preview_view = None
+        self._comm_ok = True
 
         self.ui_prefs_path = self._ui_prefs_path()
         self.ui_prefs = self._load_ui_prefs()
@@ -187,7 +195,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.status_dot.pack(side="left", padx=(px(12), px(4)))
         self.app_mode_label = tk.Label(
             status,
-            text="本地桌面应用 · 内置服务（进程通信）",
+            text="通信正常",
             font=font(8),
             bg=CARD,
             fg=MUTED,
@@ -374,17 +382,39 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
             try:
                 result = work()
             except Exception as exc:  # noqa: BLE001
+                transport = isinstance(exc, ApiError) and exc.status is None
                 try:
-                    self.root.after(0, lambda e=exc: self._safe_call(on_err or self._default_async_error, e))
+                    self.root.after(0, lambda e=exc, t=transport: self._async_error(e, t, on_err))
                 except tk.TclError:
                     pass
             else:
                 try:
-                    self.root.after(0, lambda r=result: self._safe_call(on_ok, r))
+                    self.root.after(0, lambda r=result: self._async_ok(r, on_ok))
                 except tk.TclError:
                     pass
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _async_ok(self, result, callback):
+        if not self._comm_ok:
+            self.set_comm_status(True)
+        self._safe_call(callback, result)
+
+    def _async_error(self, exc, transport, callback):
+        if transport:
+            self.set_comm_status(False)
+        self._safe_call(callback or self._default_async_error, exc)
+
+    def set_comm_status(self, ok):
+        self._comm_ok = bool(ok)
+        try:
+            self.status_dot.configure(fg=ACCENT if ok else DANGER)
+            self.app_mode_label.configure(
+                text="通信正常" if ok else "通信异常",
+                fg=MUTED if ok else DANGER,
+            )
+        except tk.TclError:
+            pass
 
     def _safe_call(self, callback, arg):
         if self._closing:
@@ -886,7 +916,6 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
     def show_preview_view(self):
         if self._preview_view is None:
             self._preview_view = tk.Frame(self.content, bg=BG)
-            self._preview_view.grid_rowconfigure(0, weight=1)
             self._preview_view.grid_columnconfigure(0, weight=1)
             self.build_preview_workspace(self._preview_view)
         self.workbench.grid_remove()

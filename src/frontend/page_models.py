@@ -57,31 +57,50 @@ class ModelsMixin:
 
         # ---------------- provider header
         head = tk.Frame(parent, bg=BG)
-        head.grid(row=0, column=0, sticky="ew", padx=px(22), pady=(px(16), px(10)))
+        head.grid(row=0, column=0, sticky="ew", padx=px(22), pady=(px(14), px(8)))
         head.grid_columnconfigure(0, weight=1)
+        self._provider_head = head
+        self._provider_head_stacked = None
         hleft = tk.Frame(head, bg=BG)
-        hleft.grid(row=0, column=0, sticky="w")
-        self.provider_name_label = tk.Label(hleft, text="尚未选择提供商", font=font(15, True), bg=BG, fg=TEXT, anchor="w")
-        self.provider_name_label.pack(anchor="w")
+        hleft.grid(row=0, column=0, sticky="ew")
+        hleft.grid_columnconfigure(0, weight=1)
+        self._provider_head_left = hleft
+        self.provider_name_label = tk.Label(
+            hleft, text="尚未选择提供商", font=font(15, True), bg=BG, fg=TEXT,
+            anchor="w", justify="left", wraplength=px(280),
+        )
+        self.provider_name_label.grid(row=0, column=0, sticky="w")
         meta_row = tk.Frame(hleft, bg=BG)
-        meta_row.pack(anchor="w", pady=(px(4), 0))
+        meta_row.grid(row=1, column=0, sticky="ew", pady=(px(4), 0))
+        meta_row.grid_columnconfigure(1, weight=1)
         self.provider_protocol_label = badge(meta_row, "", ACCENT_SOFT, ACCENT_DARK, size=8)
-        self.provider_protocol_label.pack(side="left")
-        self.provider_url_label = tk.Label(meta_row, text="", font=mono(9), bg=BG, fg=MUTED, anchor="w")
-        self.provider_url_label.pack(side="left", padx=(px(8), 0))
-        self.provider_key_label = badge(meta_row, "", BG, FAINT, size=8)
-        self.provider_key_label.pack(side="left", padx=(px(8), 0))
-        self.provider_discovery_label = tk.Label(meta_row, text="", font=font(8), bg=BG, fg=FAINT)
-        self.provider_discovery_label.pack(side="left", padx=(px(8), 0))
+        self.provider_protocol_label.grid(row=0, column=0, sticky="w")
+        self.provider_url_label = tk.Label(
+            meta_row, text="", font=mono(9), bg=BG, fg=MUTED,
+            anchor="w", justify="left", wraplength=px(220),
+        )
+        self.provider_url_label.grid(row=0, column=1, sticky="w", padx=(px(8), 0))
+        meta2 = tk.Frame(hleft, bg=BG)
+        meta2.grid(row=2, column=0, sticky="ew", pady=(px(3), 0))
+        self.provider_key_label = badge(meta2, "", BG, FAINT, size=8)
+        self.provider_key_label.grid(row=0, column=0, sticky="w")
+        self.provider_discovery_label = tk.Label(
+            meta2, text="", font=font(8), bg=BG, fg=FAINT,
+            anchor="w", justify="left", wraplength=px(220),
+        )
+        self.provider_discovery_label.grid(row=0, column=1, sticky="w", padx=(px(8), 0))
 
         hactions = tk.Frame(head, bg=BG)
-        hactions.grid(row=0, column=1, sticky="e", padx=(px(12), 0))
+        hactions.grid(row=0, column=1, sticky="ne", padx=(px(12), 0))
+        self._provider_actions = hactions
         self.provider_discover_btn = secondary_button(hactions, "重新发现", self._discover_current_connection)
         self.provider_discover_btn.pack(side="left")
         self.provider_edit_btn = secondary_button(hactions, "编辑", self.edit_active_provider)
         self.provider_edit_btn.pack(side="left", padx=(px(6), 0))
         self.provider_delete_btn = ttk.Button(hactions, text="删除", command=self.delete_active_provider, style="Danger.TButton")
         self.provider_delete_btn.pack(side="left", padx=(px(6), 0))
+        hleft.bind("<Configure>", self._on_provider_head_left_configure)
+        head.bind("<Configure>", self._on_provider_head_configure)
 
         # ---------------- toolbar
         self.model_search_var = tk.StringVar()
@@ -91,31 +110,40 @@ class ModelsMixin:
         toolbar = tk.Frame(parent, bg=BG)
         toolbar.grid(row=1, column=0, sticky="ew", padx=px(22), pady=(0, px(6)))
         toolbar.grid_columnconfigure(0, weight=1)
-        search_box = tk.Frame(toolbar, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        top_row = tk.Frame(toolbar, bg=BG)
+        top_row.grid(row=0, column=0, sticky="ew")
+        top_row.grid_columnconfigure(0, weight=1)
+        search_box = tk.Frame(top_row, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         search_box.grid(row=0, column=0, sticky="ew", padx=(0, px(6)))
         tk.Label(search_box, text="⌕", font=font(10), bg=CARD, fg=FAINT).pack(side="left", padx=(px(8), px(2)))
-        self.model_search_entry = entry(search_box, self.model_search_var, width=12, style="Search.TEntry")
+        self.model_search_entry = entry(search_box, self.model_search_var, width=8, style="Search.TEntry")
         self.model_search_entry.pack(side="left", fill="x", expand=True, padx=(0, px(6)))
         self.model_search_entry.bind("<KeyRelease>", self._on_search_changed)
-
-        self.model_filter_combo = combo(toolbar, self.model_filter_var, [x[0] for x in FILTER_VALUES], width=7)
-        self.model_filter_combo.grid(row=0, column=1, padx=(0, px(4)))
-        self.model_filter_combo.bind("<<ComboboxSelected>>", lambda _e: self.render_models_table())
-        self.model_sort_combo = combo(toolbar, self.model_sort_var, [x[0] for x in SORT_VALUES], width=7)
-        self.model_sort_combo.grid(row=0, column=2, padx=(0, px(6)))
-        self.model_sort_combo.bind("<<ComboboxSelected>>", lambda _e: self.render_models_table())
-
-        select_buttons = tk.Frame(toolbar, bg=BG)
-        select_buttons.grid(row=0, column=3, sticky="e")
+        select_buttons = tk.Frame(top_row, bg=BG)
+        select_buttons.grid(row=0, column=1, sticky="e")
         small_button(select_buttons, "全选", self._select_provider_models).pack(side="left")
         small_button(select_buttons, "全不选", self._clear_provider_selection).pack(side="left", padx=(px(4), 0))
+        bottom_row = tk.Frame(toolbar, bg=BG)
+        bottom_row.grid(row=1, column=0, sticky="ew", pady=(px(4), 0))
+        self.model_filter_combo = combo(bottom_row, self.model_filter_var, [x[0] for x in FILTER_VALUES], width=7)
+        self.model_filter_combo.pack(side="left")
+        self.model_filter_combo.bind("<<ComboboxSelected>>", lambda _e: self.render_models_table())
+        self.model_sort_combo = combo(bottom_row, self.model_sort_var, [x[0] for x in SORT_VALUES], width=7)
+        self.model_sort_combo.pack(side="left", padx=(px(6), 0))
+        self.model_sort_combo.bind("<<ComboboxSelected>>", lambda _e: self.render_models_table())
 
         info_row = tk.Frame(parent, bg=BG)
         info_row.grid(row=2, column=0, sticky="ew", padx=px(22), pady=(0, px(5)))
-        self.detail_info_label = label(info_row, "", 8, MUTED, bg=BG)
-        self.detail_info_label.pack(side="left", fill="x", expand=True)
         self.detail_edit_btn = secondary_button(info_row, "编辑能力…", self.open_model_dialog, state="disabled")
         self.detail_edit_btn.pack(side="right")
+        self.detail_info_label = label(info_row, "", 8, MUTED, bg=BG, wraplength=px(300))
+        self.detail_info_label.pack(side="left", fill="x", expand=True, padx=(0, px(6)))
+        info_row.bind(
+            "<Configure>",
+            lambda e: self.detail_info_label.configure(
+                wraplength=max(px(120), e.width - self.detail_edit_btn.winfo_reqwidth() - px(12))
+            ),
+        )
         self._provider_summary = "选择一个模型后可编辑能力与测试"
 
         # ---------------- model table
@@ -171,6 +199,19 @@ class ModelsMixin:
 
 
     # ------------------------------------------------------------------ helpers
+    def _context_effective(self, model):
+        raw = model.get("contextWindow")
+        try:
+            raw = int(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            raw = None
+        cap = int(self.limits.get("maxContext") or 0)
+        if raw is None:
+            return (cap if cap > 0 else None), False
+        if cap > 0 and raw > cap:
+            return cap, True
+        return raw, False
+
     def _output_effective(self, model):
         raw = model.get("maxOutput")
         try:
@@ -238,13 +279,15 @@ class ModelsMixin:
         return models
 
     def _row_values(self, model, selected):
+        ctx_val, ctx_capped = self._context_effective(model)
+        ctx_text = format_tokens(ctx_val) + (" ↓" if ctx_capped else "")
         out_val, capped = self._output_effective(model)
         out_text = format_tokens(out_val) + (" ↓" if capped else "")
         return (
             "☑" if selected else "☐",
             model.get("displayName") or model.get("id") or "",
             model.get("id") or "",
-            format_tokens(model.get("contextWindow")),
+            ctx_text,
             out_text,
             self._caps_text(model),
             self._source_info(model),
@@ -289,13 +332,46 @@ class ModelsMixin:
         self._model_widths = desired
 
     # ------------------------------------------------------------------ header / rendering
+    def _on_provider_head_configure(self, event):
+        actions = getattr(self, "_provider_actions", None)
+        if actions is None:
+            return
+        stacked = event.width < actions.winfo_reqwidth() + px(240)
+        if stacked == self._provider_head_stacked:
+            return
+        self._provider_head_stacked = stacked
+        if stacked:
+            actions.grid_configure(row=1, column=0, columnspan=2, sticky="w", padx=0, pady=(px(6), 0))
+        else:
+            actions.grid_configure(
+                row=0, column=1, columnspan=1, sticky="ne", padx=(px(12), 0), pady=0
+            )
+
+    def _on_provider_head_left_configure(self, event):
+        if not hasattr(self, "provider_name_label"):
+            return
+        wrap = max(px(120), event.width)
+        self.provider_name_label.configure(wraplength=wrap)
+        proto_w = (
+            self.provider_protocol_label.winfo_reqwidth()
+            if self.provider_protocol_label.winfo_ismapped()
+            else 0
+        )
+        self.provider_url_label.configure(wraplength=max(px(90), event.width - proto_w - px(12)))
+        key_w = (
+            self.provider_key_label.winfo_reqwidth()
+            if self.provider_key_label.winfo_ismapped()
+            else 0
+        )
+        self.provider_discovery_label.configure(wraplength=max(px(90), event.width - key_w - px(12)))
+
     def render_provider_header(self):
         conn = self.active_connection()
         if not conn:
             self.provider_name_label.configure(text="尚未选择提供商")
-            self.provider_protocol_label.pack_forget()
+            self.provider_protocol_label.grid_remove()
             self.provider_url_label.configure(text="先在左侧添加或导入一个提供商")
-            self.provider_key_label.pack_forget()
+            self.provider_key_label.grid_remove()
             self.provider_discovery_label.configure(text="")
             for btn in (self.provider_discover_btn, self.provider_edit_btn, self.provider_delete_btn):
                 btn.configure(state="disabled")
@@ -306,14 +382,14 @@ class ModelsMixin:
             text=str(meta.get("label") or self._protocol_short(conn.get("protocol")))
         )
         if not self.provider_protocol_label.winfo_ismapped():
-            self.provider_protocol_label.pack(side="left", before=self.provider_url_label)
+            self.provider_protocol_label.grid()
         self.provider_url_label.configure(text=str(conn.get("baseUrl") or ""))
         if conn.get("hasKey"):
-            self.provider_key_label.configure(text="Key " + str(conn.get("keyHint") or "已保存"), bg=ACCENT_SOFT, fg=ACCENT_DARK)
+            self.provider_key_label.configure(text="已保存密钥", bg=ACCENT_SOFT, fg=ACCENT_DARK)
         else:
-            self.provider_key_label.configure(text="无 Key", bg=WARNING_SOFT, fg=WARNING)
+            self.provider_key_label.configure(text="未配置密钥", bg=WARNING_SOFT, fg=WARNING)
         if not self.provider_key_label.winfo_ismapped():
-            self.provider_key_label.pack(side="left", padx=(px(8), 0))
+            self.provider_key_label.grid()
         last = conn.get("lastDiscovery") or {}
         if last:
             self.provider_discovery_label.configure(
@@ -592,9 +668,10 @@ class ModelsMixin:
             self.selected_detail_id = str(model_id)
             self._focus_model(model_id)
             name = str(model.get("displayName") or model.get("id") or "")
+            ctx_val, ctx_capped = self._context_effective(model)
             out_val, capped = self._output_effective(model)
             parts = [
-                f"上下文 {format_tokens(model.get('contextWindow'))}",
+                f"上下文 {format_tokens(ctx_val)}" + (" ↓" if ctx_capped else ""),
                 f"输出 {format_tokens(out_val)}" + (" ↓" if capped else ""),
             ]
             caps = self._caps_text(model)

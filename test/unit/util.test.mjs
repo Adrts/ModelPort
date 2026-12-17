@@ -87,11 +87,15 @@ test("unifiedDiff falls back for very large inputs instead of building a quadrat
   assert.match(diff, /\+new line 2999/);
 });
 
-test("normalizeLimits clamps the output cap to the token ceiling", () => {
+test("normalizeLimits clamps the output and context caps to the token ceiling", () => {
   assert.equal(normalizeLimits({ maxOutput: 30000 }).maxOutput, 30000);
   assert.equal(normalizeLimits({ maxOutput: 1e15 }).maxOutput, 20_000_000);
   assert.equal(normalizeLimits({ maxOutput: 0 }).maxOutput, 0);
   assert.equal(normalizeLimits({ maxOutput: -5 }).maxOutput, 0);
+  assert.equal(normalizeLimits({ maxContext: 128000 }).maxContext, 128000);
+  assert.equal(normalizeLimits({ maxContext: 1e15 }).maxContext, 20_000_000);
+  assert.equal(normalizeLimits({ maxContext: 0 }).maxContext, 0);
+  assert.equal(normalizeLimits({ maxContext: -5 }).maxContext, 0);
 });
 
 test("stateFromConfig restores flat model capabilities and modalities", () => {
@@ -120,7 +124,7 @@ test("stateFromConfig restores flat model capabilities and modalities", () => {
         ],
       },
     ],
-    limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
+    limits: { maxOutput: 0, maxContext: 0, contextMode: "input", contextIncludesOutput: true },
   });
   const model = state.connections[0].models[0];
   assert.equal(model.tools, true);
@@ -242,9 +246,47 @@ test("updateDshProviders omits capacities the provider did not declare", () => {
   assert.doesNotMatch(result, /maxTokens:/);
 });
 
+test("resolveModelLimits caps context like output and reports truncation separately", () => {
+  const applied = resolveModelLimits(
+    { contextWindow: 200000, maxOutput: 64000 },
+    { maxContext: 131072, maxOutput: 30000 },
+  );
+  assert.equal(applied.rawContext, 200000);
+  assert.equal(applied.contextWindow, 131072);
+  assert.equal(applied.contextCapped, true);
+  assert.equal(applied.rawOutput, 64000);
+  assert.equal(applied.maxOutput, 30000);
+  assert.equal(applied.capped, true);
+
+  const lower = resolveModelLimits(
+    { contextWindow: 64000, maxOutput: 8000 },
+    { maxContext: 131072, maxOutput: 30000 },
+  );
+  assert.equal(lower.contextWindow, 64000);
+  assert.equal(lower.contextCapped, false);
+  assert.equal(lower.maxOutput, 8000);
+  assert.equal(lower.capped, false);
+});
+
+test("resolveModelLimits fills missing context from the cap", () => {
+  const applied = resolveModelLimits({ contextWindow: null, maxOutput: null }, { maxContext: 131072 });
+  assert.equal(applied.rawContext, null);
+  assert.equal(applied.contextWindow, 131072);
+  assert.equal(applied.contextCapped, false);
+  assert.equal(applied.maxOutput, null);
+
+  const uncapped = resolveModelLimits({ contextWindow: null, maxOutput: null }, { maxContext: 0 });
+  assert.equal(uncapped.contextWindow, null);
+});
+
 test("resolveModelLimits keeps capacities as positive integers", () => {
-  const applied = resolveModelLimits({ contextWindow: 128000.7, maxOutput: 32000.4 }, {});
+  const applied = resolveModelLimits(
+    { contextWindow: 128000.7, maxOutput: 32000.4 },
+    { maxContext: 100000.6 },
+  );
   assert.equal(applied.rawContext, 128001);
+  assert.equal(applied.contextWindow, 100001);
+  assert.equal(applied.contextCapped, true);
   assert.equal(applied.rawOutput, 32000);
   assert.equal(applied.maxOutput, 32000);
 });
