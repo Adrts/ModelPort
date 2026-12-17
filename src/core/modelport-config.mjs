@@ -1,16 +1,15 @@
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { applyOverrides } from "./enrich.mjs";
+import { applyOverrides, validateOverrides } from "./enrich.mjs";
 import { prettyModelName } from "./heuristics.mjs";
 import { clampInt, normalizeBaseUrl, nowIso, parseJsonc, slugify, UserError, writeFileAtomic } from "./util.mjs";
-import { defaultAgentOptions, PROTOCOL_VALUES, TARGET_IDS } from "./targets.mjs";
+import { defaultAgentOptions, PROTOCOL_VALUES } from "./targets.mjs";
 
 export const CONFIG_VERSION = 2;
 export const CONFIG_FILENAME = "modelport.json";
 export const SCHEMA_FILENAME = "modelport.schema.json";
 export const CONFIG_SCHEMA_REF = `./${SCHEMA_FILENAME}`;
 export { PROTOCOL_VALUES };
-export const AGENT_IDS = TARGET_IDS;
 
 export const DEFAULT_LIMITS = {
   maxOutput: 0,
@@ -167,14 +166,36 @@ function normalizeProvider(raw, usedIds, warnings) {
     seenModels.add(normalized.id);
     models.push(normalized);
   }
+  const baseModels = [];
+  const seenBaseModels = new Set();
+  for (const model of Array.isArray(raw.baseModels) ? raw.baseModels : []) {
+    const normalized = normalizeModel(model, id, warnings);
+    if (!normalized) continue;
+    if (seenBaseModels.has(normalized.id)) continue;
+    seenBaseModels.add(normalized.id);
+    baseModels.push(normalized);
+  }
+  const discoverPath = typeof raw.discoverPath === "string" ? raw.discoverPath.trim() : "";
+  if (discoverPath && !/^https?:\/\//i.test(discoverPath) && !discoverPath.startsWith("/")) {
+    throw new UserError(`提供商 ${id} 的 discoverPath 必须以 / 开头，或是一个完整 URL。`);
+  }
+  const rawOverrides = validateOverrides(raw.overrides);
+  const overrides = {};
+  for (const [modelId, patch] of Object.entries(rawOverrides)) {
+    if (!seenModels.has(modelId)) continue;
+    if (Object.keys(patch).length) overrides[modelId] = patch;
+  }
   return {
     id,
     name,
     protocol,
     baseUrl,
+    ...(discoverPath ? { discoverPath } : {}),
     ...(apiKeyEnv ? { apiKeyEnv } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
     models,
+    ...(Object.keys(overrides).length ? { overrides } : {}),
+    ...(baseModels.length ? { baseModels } : {}),
   };
 }
 
@@ -251,40 +272,55 @@ export function preferencesFromConfig(config) {
   };
 }
 
+function configModelFromState(model) {
+  const input = Array.isArray(model.modalities?.input) ? model.modalities.input : null;
+  const output = Array.isArray(model.modalities?.output) ? model.modalities.output : null;
+  return {
+    id: model.id,
+    name: model.displayName || prettyModelName(model.id),
+    ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}),
+    ...(model.maxOutput != null ? { maxOutput: model.maxOutput } : {}),
+    ...(typeof model.vision === "boolean" ? { vision: model.vision } : {}),
+    ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
+    ...(typeof model.tools === "boolean" ? { tools: model.tools } : {}),
+    ...(input ? { input } : {}),
+    ...(output ? { output } : {}),
+    ...(Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length
+      ? { reasoningEfforts: model.reasoningEfforts }
+      : {}),
+  };
+}
+
 export function configFromState(state) {
   const preferences = state.preferences || {};
   const providers = [];
   for (const connection of state.connections || []) {
     const providerId = connection.providerId || connection.id;
     const models = [];
+    const baseModels = [];
+    const connectionOverrides = connection.overrides || {};
+    const overrides = {};
     for (const raw of connection.models || []) {
       if (raw.type && raw.type !== "chat") continue;
-      const model = applyOverrides(raw, connection.overrides?.[raw.id]);
-      const input = Array.isArray(model.modalities?.input) ? model.modalities.input : null;
-      const output = Array.isArray(model.modalities?.output) ? model.modalities.output : null;
-      models.push({
-        id: model.id,
-        name: model.displayName || prettyModelName(model.id),
-        ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}),
-        ...(model.maxOutput != null ? { maxOutput: model.maxOutput } : {}),
-        ...(typeof model.vision === "boolean" ? { vision: model.vision } : {}),
-        ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
-        ...(typeof model.tools === "boolean" ? { tools: model.tools } : {}),
-        ...(input ? { input } : {}),
-        ...(output ? { output } : {}),
-        ...(Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length
-          ? { reasoningEfforts: model.reasoningEfforts }
-          : {}),
-      });
+      const patch = connectionOverrides[raw.id];
+      const model = applyOverrides(raw, patch);
+      models.push(configModelFromState(model));
+      if (patch && Object.keys(patch).length) {
+        overrides[raw.id] = patch;
+        baseModels.push(configModelFromState(raw));
+      }
     }
     providers.push({
       id: providerId,
       name: connection.label,
       protocol: connection.protocol,
       baseUrl: connection.baseUrl,
+      ...(connection.discoverPath ? { discoverPath: connection.discoverPath } : {}),
       ...(connection.keyEnv ? { apiKeyEnv: connection.keyEnv } : {}),
       ...(connection.headers && Object.keys(connection.headers).length ? { headers: connection.headers } : {}),
       models,
+      ...(Object.keys(overrides).length ? { overrides } : {}),
+      ...(baseModels.length ? { baseModels } : {}),
     });
   }
   const providerIds = new Set(providers.map((p) => p.id));
@@ -309,7 +345,12 @@ export function stateFromConfig(config) {
   const normalized = config.$schema && config.version === CONFIG_VERSION ? config : normalizeConfig(config).config;
   const now = nowIso();
   const connections = normalized.providers.map((provider) => {
-    const models = provider.models.map((model) => {
+    const overrides = provider.overrides || {};
+    const baseById = new Map((provider.baseModels || []).map((model) => [model.id, model]));
+    const models = provider.models.map((effectiveModel) => {
+      const model = overrides[effectiveModel.id] && baseById.has(effectiveModel.id)
+        ? baseById.get(effectiveModel.id)
+        : effectiveModel;
       const sources = {};
       const confidence = {};
       const mark = (key, hasValue) => {
@@ -357,13 +398,13 @@ export function stateFromConfig(config) {
       protocol: provider.protocol,
       baseUrl: provider.baseUrl,
       headers: provider.headers || {},
-      discoverPath: "",
+      discoverPath: provider.discoverPath || "",
       keyEnv: provider.apiKeyEnv || "",
       source: "config",
       createdAt: now,
       updatedAt: now,
       models,
-      overrides: {},
+      overrides,
       lastDiscovery: {
         at: null,
         endpoint: provider.baseUrl,

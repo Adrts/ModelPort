@@ -85,6 +85,7 @@ import { parseJsonc } from "../util.mjs";
 import {
   PROTOCOLS,
   formattedCost,
+  mergeHeaders,
   opencodeCapabilities,
   opencodeModelKey,
   resolveModelLimits,
@@ -99,7 +100,7 @@ function choosePath(ctx) {
   return candidates.json;
 }
 
-function buildProvider(entry, options, includeCosts, limits, warnings) {
+function buildProvider(entry, options, includeCosts, limits, warnings, managedHeaders = []) {
   const protocol = PROTOCOLS[entry.connection.protocol];
   const existing = entry.existingProvider || {};
   const settings = { ...(existing.settings || {}) };
@@ -119,23 +120,21 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
     package: protocol.opencodePackage,
     settings,
   };
-  if (Object.keys(entry.connection.headers || {}).length) {
-    provider.headers = { ...(existing.headers || {}), ...entry.connection.headers };
-  }
+  const headers = mergeHeaders(existing.headers, entry.connection.headers, managedHeaders);
+  if (Object.keys(headers).length) provider.headers = headers;
+  else delete provider.headers;
   if (options.keyMode === "env") {
     const env = new Set(Array.isArray(existing.env) ? existing.env : []);
     env.add(entry.envVar);
     provider.env = [...env];
   }
-  const models = { ...(existing.models || {}) };
+  const models = {};
   let cappedCount = 0;
   for (const model of entry.models) {
     const key = opencodeModelKey(model.id);
-    const prev = models[key] || {};
     const applied = resolveModelLimits(model, limits);
     if (applied.capped) cappedCount += 1;
     const next = {
-      ...prev,
       modelID: model.id,
       name: model.displayName,
       limit: {
@@ -205,7 +204,14 @@ export const opencodeAdapter = {
 
     for (const entry of ctx.entries) {
       entry.existingProvider = doc.providers[entry.providerId] || {};
-      doc.providers[entry.providerId] = buildProvider(entry, ctx.options, ctx.includeCosts, ctx.limits, warnings);
+      doc.providers[entry.providerId] = buildProvider(
+        entry,
+        ctx.options,
+        ctx.includeCosts,
+        ctx.limits,
+        warnings,
+        ctx.managedHeaders?.[entry.providerId],
+      );
     }
 
     const ordered = { $schema: doc.$schema, ...doc };

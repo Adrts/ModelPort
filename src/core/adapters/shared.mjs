@@ -1,4 +1,4 @@
-import { ensureOpenAiBase, slugify, stripVersionSuffix } from "../util.mjs";
+import { ensureOpenAiBase, stripVersionSuffix } from "../util.mjs";
 
 export const PROTOCOLS = {
   "openai-chat": {
@@ -44,9 +44,23 @@ export function opencodeModelKey(id) {
   return String(id).replace(/[#\s]+/g, "-").trim() || "model";
 }
 
-export function profileName(providerId, modelId) {
-  const suffix = slugify(String(modelId).split("/").pop() || modelId, "model").slice(0, 40);
-  return `${providerId}-${suffix}`;
+/**
+ * Merge provider headers while dropping header names that ModelPort wrote on
+ * the previous apply and the user has since removed from the connection.
+ * Headers that were never managed by ModelPort are preserved.
+ */
+export function mergeHeaders(existingHeaders, currentHeaders, managedNames = []) {
+  const out = existingHeaders && typeof existingHeaders === "object" && !Array.isArray(existingHeaders)
+    ? { ...existingHeaders }
+    : {};
+  const managed = new Set((Array.isArray(managedNames) ? managedNames : []).map((name) => String(name).toLowerCase()));
+  if (managed.size) {
+    for (const name of Object.keys(out)) {
+      if (managed.has(name.toLowerCase())) delete out[name];
+    }
+  }
+  for (const [name, value] of Object.entries(currentHeaders || {})) out[name] = value;
+  return out;
 }
 
 export function targetBaseUrl(protocol, baseUrl) {
@@ -107,6 +121,4 @@ export function opencodeCapabilities(model) {
   return caps;
 }
 
-export function sortEntries(entries) {
-  return [...entries].sort((a, b) => a.providerId.localeCompare(b.providerId));
-}
+

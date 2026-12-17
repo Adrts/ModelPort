@@ -119,7 +119,7 @@
  */
 import { parseJsonc } from "../util.mjs";
 import { targetMetadata } from "../targets.mjs";
-import { resolveModelLimits, targetBaseUrl, ZCODE_RESERVED_PROVIDER_ID } from "./shared.mjs";
+import { mergeHeaders, resolveModelLimits, targetBaseUrl, ZCODE_RESERVED_PROVIDER_ID } from "./shared.mjs";
 
 // ModelPort 协议 → ZCode 个人配置里的 config.api.type。
 const API_TYPE_BY_PROTOCOL = {
@@ -254,7 +254,7 @@ function buildModelRule(entry, model, limits, existingRule) {
  * 个人配置里该提供商的 providerRule。官方手册要求规则与 config 的字段集合严格对齐，
  * 多写一个未知键 ZCode 就会忽略整份个人配置，所以这里刻意不透传已有规则中的未知字段。
  */
-function buildRule(entry, options, warnings, existingRule) {
+function buildRule(entry, options, warnings, existingRule, managedHeaders = []) {
   const apiKey = options.keyMode === "none" || !entry.apiKey ? null : entry.apiKey;
   if (!apiKey) {
     warnings.add(
@@ -278,7 +278,7 @@ function buildRule(entry, options, warnings, existingRule) {
     type: API_TYPE_BY_PROTOCOL[entry.connection.protocol] ?? "openai-chat-completions",
     baseUrl: targetBaseUrl(entry.connection.protocol, entry.connection.baseUrl),
   };
-  const headers = { ...asObject(existingApi.headers), ...(entry.connection.headers || {}) };
+  const headers = mergeHeaders(existingApi.headers, entry.connection.headers, managedHeaders);
   if (Object.keys(headers).length) api.headers = headers;
   config.api = api;
 
@@ -392,7 +392,13 @@ export const zcodeAdapter = {
         continue;
       }
       const index = rules.findIndex((rule) => asObject(rule).providerId === entry.providerId);
-      const rule = buildRule(entry, ctx.options, warnings, index >= 0 ? rules[index] : null);
+      const rule = buildRule(
+        entry,
+        ctx.options,
+        warnings,
+        index >= 0 ? rules[index] : null,
+        ctx.managedHeaders?.[entry.providerId],
+      );
       if (index >= 0) rules[index] = rule;
       else rules.push(rule);
       if (!order.includes(entry.providerId)) order.push(entry.providerId);

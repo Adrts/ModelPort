@@ -19,10 +19,6 @@ function isBlankOrComment(line) {
   return trimmed === "" || trimmed.startsWith("#");
 }
 
-function unquoteKey(key) {
-  return key.replace(/^["']|["']$/g, "");
-}
-
 export function yamlScalar(value) {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value === "boolean") return value ? "true" : "false";
@@ -122,7 +118,6 @@ export function updateDshProviders(text, providers) {
   const lines = source.length ? source.split("\n") : [];
   const entry = findEntry(lines);
   if (!entry) {
-    const configIndent = 2;
     const providerIndent = 4;
     const appended = [
       "- id: llm-pi-ai",
@@ -143,8 +138,8 @@ export function updateDshProviders(text, providers) {
     lines.splice(entry.end, 0, ...insert);
     return `${lines.join("\n").replace(/\n+$/, "")}\n`;
   }
-  if (config.inline && config.inline !== "{}") {
-    throw new Error("DSH 的 config 使用了内联写法，暂不支持自动修改；请改为块状写法后重试。");
+  if (config.inline) {
+    throw new Error("DSH 的 config 使用了内联写法（包括 config: {}），暂不支持自动修改；请改为块状写法后重试。");
   }
   const configStart = config.line + 1;
   const configEnd = config.blockEnd ?? entry.end;
@@ -160,8 +155,8 @@ export function updateDshProviders(text, providers) {
 
   const blockStart = providersBlock.line;
   const blockEnd = providersBlock.blockEnd ?? configEnd;
-  if (providersBlock.inline && providersBlock.inline !== "{}") {
-    throw new Error("DSH 的 providers 使用了内联写法，暂不支持自动修改；请改为块状写法后重试。");
+  if (providersBlock.inline) {
+    throw new Error("DSH 的 providers 使用了内联写法（包括 providers: {}），暂不支持自动修改；请改为块状写法后重试。");
   }
 
   const rendered = renderProviders(providerMap, 4);
