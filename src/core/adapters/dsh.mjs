@@ -121,6 +121,7 @@ export const dshAdapter = {
     const existingText = ctx.readFile(file) || "";
     const providers = [];
     let cappedCount = 0;
+    let contextCappedCount = 0;
 
     for (const entry of ctx.entries) {
       const api = PROTOCOLS[entry.connection.protocol]?.piApi;
@@ -131,11 +132,12 @@ export const dshAdapter = {
       const models = entry.models.map((model) => {
         const applied = resolveModelLimits(model, ctx.limits);
         if (applied.capped) cappedCount += 1;
+        if (applied.contextCapped) contextCappedCount += 1;
         return {
           id: model.id,
           name: model.displayName,
           // All three targets treat context as the combined request+response window.
-          ...(applied.rawContext !== null ? { contextWindow: applied.rawContext } : {}),
+          ...(applied.contextWindow !== null ? { contextWindow: applied.contextWindow } : {}),
           ...(applied.maxOutput !== null ? { maxTokens: applied.maxOutput } : {}),
           ...(typeof model.vision === "boolean" ? { input: model.vision ? ["text", "image"] : ["text"] } : {}),
           // DSH always disables reasoning. Omitting the field keeps llm-pi-ai's
@@ -154,6 +156,9 @@ export const dshAdapter = {
       });
     }
 
+    if (contextCappedCount) {
+      warnings.add(`已按最大上下文上限 ${ctx.limits?.maxContext} 截断 ${contextCappedCount} 个模型的 contextWindow。`);
+    }
     if (cappedCount) {
       warnings.add(`已按最大输出上限 ${ctx.limits?.maxOutput} 截断 ${cappedCount} 个模型的 maxTokens。`);
     }

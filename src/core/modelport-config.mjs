@@ -13,6 +13,7 @@ export { PROTOCOL_VALUES };
 
 export const DEFAULT_LIMITS = {
   maxOutput: 0,
+  maxContext: 0,
   contextMode: "input",
   contextIncludesOutput: true,
 };
@@ -29,6 +30,8 @@ export function normalizeLimits(input = {}, warnings = []) {
   }
   const cap = Number(input.maxOutput);
   if (Number.isFinite(cap) && cap >= 0) limits.maxOutput = Math.min(Math.round(cap), MAX_LIMIT_TOKENS);
+  const contextCap = Number(input.maxContext);
+  if (Number.isFinite(contextCap) && contextCap >= 0) limits.maxContext = Math.min(Math.round(contextCap), MAX_LIMIT_TOKENS);
   if (input.contextMode === "input" || input.contextMode === "window") limits.contextMode = input.contextMode;
   if (typeof input.contextIncludesOutput === "boolean") limits.contextIncludesOutput = input.contextIncludesOutput;
   return limits;

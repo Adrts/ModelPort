@@ -47,11 +47,13 @@ class ReviewMixin:
         hleft = tk.Frame(head, bg=BG)
         hleft.grid(row=0, column=0, sticky="w")
         tk.Label(hleft, text="预览与应用", font=font(16, True), bg=BG, fg=TEXT, anchor="w").pack(anchor="w")
-        tk.Label(
+        self.preview_subtitle_label = tk.Label(
             hleft,
             text="检查差异后写入；预览中的密钥已打码，写入前可自动备份现有文件。",
-            font=font(9), bg=BG, fg=MUTED, anchor="w",
-        ).pack(anchor="w", pady=(px(3), 0))
+            font=font(9), bg=BG, fg=MUTED, anchor="w", justify="left", wraplength=px(480),
+        )
+        self.preview_subtitle_label.pack(anchor="w", pady=(px(3), 0))
+        hleft.bind("<Configure>", lambda e: self.preview_subtitle_label.configure(wraplength=max(px(120), e.width)))
         hactions = tk.Frame(head, bg=BG)
         hactions.grid(row=0, column=1, sticky="e", padx=(px(12), 0))
         self.back_to_workspace_btn = secondary_button(hactions, "← 返回模型工作区", self.show_workspace_view)
@@ -64,9 +66,13 @@ class ReviewMixin:
         self.apply_banner_label = tk.Label(
             self.apply_banner,
             text="", font=font(9), bg=ACCENT_SOFT, fg=TEXT, anchor="w", justify="left",
-            wraplength=px(1040),
+            wraplength=px(300),
         )
         self.apply_banner_label.pack(fill="x", padx=px(12), pady=px(8))
+        self.apply_banner.bind(
+            "<Configure>",
+            lambda e: self.apply_banner_label.configure(wraplength=max(px(120), e.width - px(28))),
+        )
 
         # summary tiles
         self.review_summary = tk.Frame(parent, bg=BG)
@@ -143,32 +149,46 @@ class ReviewMixin:
 
         self.plan_warnings_label = tk.Label(
             left, text="", font=font(8), bg=CARD, fg=WARNING, anchor="w", justify="left",
-            wraplength=px(300),
+            wraplength=px(260),
         )
         self.plan_warnings_label.grid(row=2, column=0, sticky="ew", padx=px(12), pady=(px(6), px(10)))
+        left.bind(
+            "<Configure>",
+            lambda e: (
+                self.file_list_sub_label.configure(wraplength=max(px(120), e.width - px(24))),
+                self.plan_warnings_label.configure(wraplength=max(px(120), e.width - px(24))),
+            ),
+        )
 
         # ---------------- right: preview
         right = card(self.paned)
         phead = tk.Frame(right, bg=CARD)
-        phead.pack(fill="x", padx=px(12), pady=(px(9), px(8)))
+        phead.pack(fill="x", padx=px(12), pady=(px(9), px(6)))
+        phead.grid_columnconfigure(0, weight=1)
         self.preview_path_label = tk.Label(
-            phead, text="—", font=mono(9), bg=CARD, fg=TEXT, anchor="w",
+            phead, text="—", font=mono(9), bg=CARD, fg=TEXT, anchor="w", justify="left",
+            wraplength=px(300),
         )
-        self.preview_path_label.pack(side="left", fill="x", expand=True)
-        pactions = tk.Frame(phead, bg=CARD)
-        pactions.pack(side="right")
-        small_button(pactions, "复制", self._copy_preview).pack(side="left", padx=(0, px(4)))
-        small_button(pactions, "显示密钥", self._reveal_file).pack(side="left", padx=(0, px(4)))
-        small_button(pactions, "导出文件", self._export_file).pack(side="left", padx=(0, px(6)))
-        self.view_diff_btn = self._toggle_button(pactions, "差异", lambda: self._set_view_mode("diff"))
+        self.preview_path_label.grid(row=0, column=0, sticky="ew")
+        file_actions = tk.Frame(phead, bg=CARD)
+        file_actions.grid(row=1, column=0, sticky="w", pady=(px(5), 0))
+        small_button(file_actions, "复制", self._copy_preview).pack(side="left", padx=(0, px(4)))
+        small_button(file_actions, "显示密钥", self._reveal_file).pack(side="left", padx=(0, px(4)))
+        small_button(file_actions, "导出文件", self._export_file).pack(side="left", padx=(0, px(4)))
+        view_actions = tk.Frame(phead, bg=CARD)
+        view_actions.grid(row=2, column=0, sticky="w", pady=(px(4), 0))
+        self.view_diff_btn = self._toggle_button(view_actions, "差异", lambda: self._set_view_mode("diff"))
         self.view_diff_btn.pack(side="left", padx=(0, px(3)))
-        self.view_full_btn = self._toggle_button(pactions, "完整", lambda: self._set_view_mode("full"))
+        self.view_full_btn = self._toggle_button(view_actions, "完整", lambda: self._set_view_mode("full"))
         self.view_full_btn.pack(side="left")
 
         self.preview_warning_label = tk.Label(
             right, text="", font=font(8), bg=WARNING_SOFT, fg=WARNING,
-            anchor="w", justify="left", wraplength=px(760), padx=px(8), pady=px(5),
+            anchor="w", justify="left", wraplength=px(300), padx=px(8), pady=px(5),
         )
+        # Reserve the notes strip before the expanding code view so it is never squeezed out.
+        self.preview_notes_label = label(right, "", 8, FAINT, bg=CARD, wraplength=px(300))
+        self.preview_notes_label.pack(side="bottom", fill="x", padx=px(12), pady=(0, px(8)))
         self.code_wrap = tk.Frame(right, bg=BORDER, padx=1, pady=1)
         self.code_wrap.pack(fill="both", expand=True, padx=px(12), pady=(0, px(8)))
         self.code_wrap.grid_rowconfigure(0, weight=1)
@@ -176,6 +196,7 @@ class ReviewMixin:
         self.code_text = tk.Text(
             self.code_wrap, bg=CODE_BG, fg=CODE_TEXT, insertbackground=CODE_TEXT,
             font=mono(9), relief="flat", bd=0, wrap="none", state="disabled",
+            width=20, height=8,
         )
         self.code_text.grid(row=0, column=0, sticky="nsew")
         vbar = ttk.Scrollbar(self.code_wrap, orient="vertical", command=self.code_text.yview)
@@ -190,8 +211,13 @@ class ReviewMixin:
         self.code_text.tag_configure("hunk", foreground="#93C5FD", background="#172A44")
         self.code_text.tag_configure("header", foreground="#8B9CAD")
 
-        self.preview_notes_label = label(right, "", 8, FAINT, bg=CARD, wraplength=px(760))
-        self.preview_notes_label.pack(fill="x", padx=px(12), pady=(0, px(8)))
+        def _wrap_right(event):
+            wrap = max(px(120), event.width - px(24))
+            self.preview_path_label.configure(wraplength=wrap)
+            self.preview_notes_label.configure(wraplength=wrap)
+            self.preview_warning_label.configure(wraplength=max(px(100), event.width - px(40)))
+
+        right.bind("<Configure>", _wrap_right)
 
         self.paned.add(left, minsize=px(300), width=px(380))
         self.paned.add(right, minsize=px(420))

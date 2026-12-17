@@ -206,7 +206,7 @@ function buildModelRule(entry, model, limits, existingRule) {
   // 这两个字段曾由旧版 ModelPort 写入；现在不再管理，导出时顺手清掉旧值。
   delete properties.supportsJsonSchemaOutput;
   delete properties.supportsNativeWebSearch;
-  if (applied.rawContext !== null) properties.contextWindow = applied.rawContext;
+  if (applied.contextWindow !== null) properties.contextWindow = applied.contextWindow;
   const inputFormat = inputFormatOf(model);
   const existingInputFormat = asObject(properties.inputFormat);
   // 旧版 ModelPort 会写入视频/文件输入，现在只管理图片输入，导出时清掉这两个旧值。
@@ -241,12 +241,13 @@ function buildModelRule(entry, model, limits, existingRule) {
   else delete config.optionSpecs;
 
   if (!Object.keys(config).length) {
-    return { rule: null, remove: Boolean(existingRule), capped: false };
+    return { rule: null, remove: Boolean(existingRule), capped: false, contextCapped: false };
   }
   return {
     rule: { modelId: String(model.id), config, providerId: entry.providerId },
     remove: false,
     capped: applied.capped,
+    contextCapped: applied.contextCapped,
   };
 }
 
@@ -383,6 +384,7 @@ export const zcodeAdapter = {
       }
     }
     let cappedCount = 0;
+    let contextCappedCount = 0;
 
     for (const entry of ctx.entries) {
       if (ZCODE_RESERVED_PROVIDER_ID.test(entry.providerId)) {
@@ -419,13 +421,14 @@ export const zcodeAdapter = {
           );
           continue;
         }
-        const { rule: modelRule, remove, capped } = buildModelRule(
+        const { rule: modelRule, remove, capped, contextCapped } = buildModelRule(
           entry,
           model,
           ctx.limits,
           ruleIndex >= 0 ? providerModelRules[ruleIndex] : null,
         );
         if (capped) cappedCount += 1;
+        if (contextCapped) contextCappedCount += 1;
         if (remove) {
           if (ruleIndex >= 0) providerModelRules.splice(ruleIndex, 1);
           continue;
@@ -436,6 +439,9 @@ export const zcodeAdapter = {
       }
     }
 
+    if (contextCappedCount) {
+      warnings.add(`已按最大上下文上限 ${ctx.limits?.maxContext} 截断 ${contextCappedCount} 个模型的 contextWindow。`);
+    }
     if (cappedCount) {
       warnings.add(`已按最大输出上限 ${ctx.limits?.maxOutput} 截断 ${cappedCount} 个模型的 maxOutputTokens.max。`);
     }

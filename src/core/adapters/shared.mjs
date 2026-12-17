@@ -69,8 +69,9 @@ export function targetBaseUrl(protocol, baseUrl) {
 }
 
 /**
- * Apply the user's export limits. Exporters write the provider's contextWindow
- * as the combined window; only maxOutput is capped here.
+ * Apply the user's export limits. Both contextWindow and maxOutput are written
+ * as the effective values: a cap fills in missing metadata and clamps declared
+ * values that exceed it, while smaller provider values are preserved.
  */
 export function resolveModelLimits(model, limits = {}) {
   const context = Number(model.contextWindow);
@@ -78,6 +79,14 @@ export function resolveModelLimits(model, limits = {}) {
   // DSH（llm-pi-ai）要求容量是正整数；其他目标同样按 token 计数导出。
   const rawContext = Number.isFinite(context) && context > 0 ? Math.round(context) : null;
   const rawOutput = Number.isFinite(output) && output > 0 ? Math.round(output) : null;
+  const contextCap = Number(limits?.maxContext);
+  const hasContextCap = Number.isFinite(contextCap) && contextCap > 0;
+  const contextCapValue = hasContextCap ? Math.round(contextCap) : null;
+  const contextWindow = rawContext === null
+    ? contextCapValue
+    : hasContextCap
+      ? Math.min(rawContext, contextCapValue)
+      : rawContext;
   const cap = Number(limits?.maxOutput);
   const hasCap = Number.isFinite(cap) && cap > 0;
   const capValue = hasCap ? Math.round(cap) : null;
@@ -88,8 +97,10 @@ export function resolveModelLimits(model, limits = {}) {
       : rawOutput;
   return {
     rawContext,
+    contextWindow,
     rawOutput,
     maxOutput,
+    contextCapped: contextWindow !== null && rawContext !== null && contextWindow < rawContext,
     capped: maxOutput !== null && rawOutput !== null && maxOutput < rawOutput,
   };
 }

@@ -1025,6 +1025,58 @@ test("caps max output and writes provider context as-is", async () => {
   assert.match(dsh, /maxTokens: 30000/);
 });
 
+test("caps context and output across all adapters", async () => {
+  const connection = globalThis.openaiConnection;
+  const result = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["mock-vision-1"] }],
+    limits: { maxContext: 131072, maxOutput: 30000 },
+    targets: [
+      { id: "opencode", enabled: true, options: { keyMode: "none" } },
+      { id: "mimo", enabled: true, options: { keyMode: "none" } },
+      { id: "pi", enabled: true, options: { keyMode: "none" } },
+      { id: "dsh", enabled: true, options: { keyMode: "none" } },
+      { id: "zcode", enabled: true, options: { keyMode: "none" } },
+    ],
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.payload));
+  const files = result.payload.plan.files;
+  const file = (targetId) => files.find((f) => f.targetId === targetId);
+
+  const opencodeFile = file("opencode");
+  const opencode = JSON.parse(opencodeFile.contentMasked);
+  assert.deepEqual(opencode.providers["mock-provider"].models["mock-vision-1"].limit, {
+    context: 131072,
+    output: 30000,
+  });
+  assert.ok(opencodeFile.warnings.some((w) => w.includes("最大上下文上限 131072")));
+  assert.ok(opencodeFile.warnings.some((w) => w.includes("最大输出上限 30000")));
+
+  const mimo = JSON.parse(file("mimo").contentMasked);
+  assert.deepEqual(mimo.provider["mock-provider"].models["mock-vision-1"].limit, {
+    context: 131072,
+    output: 30000,
+  });
+
+  const pi = JSON.parse(file("pi").contentMasked);
+  const piModel = pi.providers["mock-provider"].models.find((m) => m.id === "mock-vision-1");
+  assert.equal(piModel.contextWindow, 131072);
+  assert.equal(piModel.maxTokens, 30000);
+  assert.ok(file("pi").warnings.some((w) => w.includes("最大上下文上限 131072")));
+
+  const dsh = file("dsh").contentMasked;
+  assert.match(dsh, /contextWindow: 131072/);
+  assert.match(dsh, /maxTokens: 30000/);
+  assert.ok(file("dsh").warnings.some((w) => w.includes("最大上下文上限 131072")));
+
+  const zcode = JSON.parse(file("zcode").contentMasked);
+  const zcodeModel = zcode.config.modelConfigRules.providerModelRules.find(
+    (r) => r.providerId === "mock-provider" && r.modelId === "mock-vision-1",
+  );
+  assert.equal(zcodeModel.config.properties.contextWindow, 131072);
+  assert.equal(zcodeModel.config.optionSpecs.maxOutputTokens.max, 30000);
+  assert.ok(file("zcode").warnings.some((w) => w.includes("最大上下文上限 131072")));
+});
+
 test("env key mode writes environment references instead of secrets", async () => {
   const connection = globalThis.openaiConnection;
   const planResult = await plan({
@@ -1361,7 +1413,7 @@ test("maintains a human-readable internal config and reloads edits", async () =>
       selection: { "mock-provider": ["mock-vision-1"] },
       default: { provider: "mock-provider", model: "mock-vision-1" },
       agents: { opencode: { enabled: true, keyMode: "env" } },
-      limits: { maxOutput: 30000, contextMode: "input", contextIncludesOutput: true },
+      limits: { maxOutput: 30000, maxContext: 131072, contextMode: "input", contextIncludesOutput: true },
     },
   });
   assert.equal(prefs.status, 200, JSON.stringify(prefs.payload));
@@ -1370,7 +1422,7 @@ test("maintains a human-readable internal config and reloads edits", async () =>
   assert.equal(config.defaultModel, undefined);
   assert.equal(config.agents.opencode.keyMode, "env");
   assert.equal(config.agents.opencode.writeDefault, undefined);
-  assert.deepEqual(config.limits, { maxOutput: 30000, contextMode: "input", contextIncludesOutput: true });
+  assert.deepEqual(config.limits, { maxOutput: 30000, maxContext: 131072, contextMode: "input", contextIncludesOutput: true });
 
   config.providers.find((p) => p.id === "mock-provider").name = "Mock Provider Edited";
   config.providers.find((p) => p.id === "mock-provider").models.find((m) => m.id === "mock-vision-1").contextWindow = 65536;
