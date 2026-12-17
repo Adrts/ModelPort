@@ -34,7 +34,7 @@ from theme import (
     mono,
     px,
 )
-from backend import ApiError
+from backend import ApiError, resource_path
 from page_models import ModelsMixin
 from page_review import ReviewMixin
 from page_targets import TargetsMixin
@@ -177,7 +177,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.root.geometry(f"{width}x{height}+{x}+{y}")
         # 立即提交尺寸与位置，避免随后构建布局/菜单时窗口停留在加载窗口的旧位置。
         self.root.update_idletasks()
-        icon_path = Path(__file__).resolve().parent / "icon.png"
+        icon_path = resource_path("icon.png")
         if icon_path.is_file():
             try:
                 self._icon = tk.PhotoImage(file=str(icon_path))

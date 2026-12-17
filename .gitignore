@@ -4,5 +4,7 @@ __pycache__/
 .tmp/
 .screenshots/
 dist/
+.venv/
+build/
 *.log
 Thumbs.db

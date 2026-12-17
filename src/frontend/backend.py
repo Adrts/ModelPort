@@ -11,11 +11,39 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 READY_TIMEOUT = 25.0
+
+
+def is_frozen() -> bool:
+    """True when running from a PyInstaller-style bundled executable."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def app_root_dir() -> Path:
+    """Directory holding runtime/, src/ and package.json.
+
+    In a packaged build those files sit next to the executable, while in a
+    source checkout the project root is located by walking up from backend.py.
+    """
+    if is_frozen():
+        return Path(sys.executable).resolve().parent
+    here = Path(__file__).resolve().parent
+    for candidate in (here.parent.parent, here.parent, here):
+        if (candidate / "src" / "cli.mjs").is_file():
+            return candidate
+    return here.parent.parent
+
+
+def resource_path(filename: str) -> Path:
+    """Locate a data file bundled with the frontend (e.g. icon.png)."""
+    if is_frozen() and hasattr(sys, "_MEIPASS"):
+        return Path(getattr(sys, "_MEIPASS")) / filename
+    return Path(__file__).resolve().parent / filename
 
 
 class ApiError(Exception):
@@ -183,12 +211,7 @@ class Backend:
 
     @staticmethod
     def _root_dir() -> Path:
-        here = Path(__file__).resolve().parent
-        # src/frontend/backend.py -> project root (or portable app root)
-        for candidate in (here.parent.parent, here.parent, here):
-            if (candidate / "src" / "cli.mjs").is_file():
-                return candidate
-        return here.parent.parent
+        return app_root_dir()
 
     @staticmethod
     def _find_node(root: Path) -> str:
@@ -200,7 +223,10 @@ class Backend:
         found = shutil.which("node")
         if found:
             return found
-        raise RuntimeError("未找到 Node.js 运行时。请安装 Node.js 20+，或使用自带 runtime 目录的便携版。")
+        raise RuntimeError(
+            "未找到 Node.js 运行时。请安装 Node.js 20+，或重新下载/解压完整的便携版"
+            "（runtime 目录应与 ModelPort 可执行文件放在同一目录）。"
+        )
 
     @classmethod
     def start(cls, root: Path | None = None) -> "Backend":
