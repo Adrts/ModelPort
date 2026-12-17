@@ -98,8 +98,6 @@ function buildHunks(ops, context) {
     if (last && start <= last.end + 1) last.end = Math.max(last.end, end);
     else ranges.push({ start, end });
   }
-  let oldLine = 1;
-  let newLine = 1;
   const lineNumbers = [];
   let o = 1;
   let n = 1;

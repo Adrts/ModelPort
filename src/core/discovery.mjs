@@ -246,10 +246,6 @@ async function discoverOpenAi(connection, apiKey) {
       const root = url.origin;
       const altRoot = `${root}/models`;
       if (!candidates.includes(altRoot)) candidates.push(altRoot);
-      if (url.pathname.endsWith("/v1")) {
-        const alt = `${root}/models`;
-        if (!candidates.includes(alt)) candidates.push(alt);
-      }
     } catch {
       /* ignore */
     }

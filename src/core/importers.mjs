@@ -14,13 +14,14 @@ function readOptional(file) {
   }
 }
 
-function resolveKey(value, env) {
+function resolveKey(value) {
   if (typeof value !== "string" || !value) return { apiKey: "", keyEnv: "" };
   const braced = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value.trim());
   const dollar = /^\$([A-Za-z_][A-Za-z0-9_]*)$/.exec(value.trim());
   const opencodeEnv = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value.trim());
   const name = braced?.[1] || dollar?.[1] || opencodeEnv?.[1] || "";
-  if (name) return { apiKey: env[name] || "", keyEnv: name };
+  // 环境变量引用只保留变量名：导入后继续在运行时读取，避免把当前值快照进 Vault。
+  if (name) return { apiKey: "", keyEnv: name };
   if (value.startsWith("!") || value.startsWith("$$")) return { apiKey: "", keyEnv: "" };
   return { apiKey: value, keyEnv: "" };
 }
@@ -130,7 +131,7 @@ export function scanExistingConfigs({ home, env }) {
           }
           const baseUrl = provider.settings?.baseURL || provider.baseURL || provider.settings?.baseUrl;
           if (!baseUrl) continue;
-          const keyInfo = resolveKey(provider.settings?.apiKey || provider.apiKey, env);
+          const keyInfo = resolveKey(provider.settings?.apiKey || provider.apiKey);
           const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) =>
             rawFromOpencodeModel(modelKey, model || {}),
           );
@@ -160,7 +161,7 @@ export function scanExistingConfigs({ home, env }) {
           }
           const baseUrl = provider.options?.baseURL || provider.options?.baseUrl;
           if (!baseUrl) continue;
-          const keyInfo = resolveKey(provider.options?.apiKey || provider.apiKey, env);
+          const keyInfo = resolveKey(provider.options?.apiKey || provider.apiKey);
           const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) => ({
             id: model.id || modelKey,
             displayName: model.name || null,
@@ -210,7 +211,7 @@ export function scanExistingConfigs({ home, env }) {
       }
       const baseUrl = provider.options?.baseURL || provider.options?.baseUrl;
       if (!baseUrl) continue;
-      const keyInfo = resolveKey(provider.options?.apiKey, env);
+      const keyInfo = resolveKey(provider.options?.apiKey);
       const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) => {
         const entry = model && typeof model === "object" ? model : {};
         return {
@@ -254,7 +255,7 @@ export function scanExistingConfigs({ home, env }) {
           warnings.push(`Pi 提供商 ${key} 使用已不支持的 Gemini 协议，已跳过。`);
           continue;
         }
-        const keyInfo = resolveKey(provider.apiKey, env);
+        const keyInfo = resolveKey(provider.apiKey);
         const rawModels = (provider.models || []).filter((m) => m && m.id).map(rawFromPiModel);
         candidates.push(
           makeCandidate({
@@ -305,7 +306,7 @@ export function scanExistingConfigs({ home, env }) {
               providerId,
               protocol: protocolFromZcodeApiType(api.type),
               baseUrl: api.baseUrl,
-              keyInfo: resolveKey(access.apiKey, env),
+              keyInfo: resolveKey(access.apiKey),
               rawModels: modelIds.map((id) => ({ id, displayName: null })),
               headers: api.headers,
             }),

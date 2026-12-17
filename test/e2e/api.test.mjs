@@ -13,19 +13,23 @@ const home = path.join(tempRoot, "home");
 const dataDir = path.join(tempRoot, "data");
 let mock;
 let app;
-let token;
 
-async function request(pathname, { method = "GET", body, auth = true } = {}) {
-  const headers = { accept: "application/json" };
-  if (auth) headers["x-amc-token"] = token;
-  if (body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(`${app.url}${pathname}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => null);
-  return { status: response.status, payload };
+async function request(pathname, { method = "GET", body } = {}) {
+  try {
+    const result = await app.dispatch(method, pathname, body === undefined ? {} : body);
+    const payload = result.payload === undefined ? null : JSON.parse(JSON.stringify(result.payload));
+    return { status: result.status, payload };
+  } catch (error) {
+    const status = Number(error?.status) || 500;
+    const payload = {
+      error: {
+        message: error?.message || "服务器内部错误",
+        code: error?.code || "internal_error",
+        ...(error?.details ? { details: error.details } : {}),
+      },
+    };
+    return { status, payload };
+  }
 }
 
 async function createConnection(body) {
@@ -53,13 +57,11 @@ before(async () => {
   process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
   // ZCode 桌面端会向子进程注入该变量；测试里必须指向临时 home，避免读到真实配置。
   process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = path.join(home, ".zcode", "v2", "provider_config.json");
-  const { startServer } = await import("../../src/server/app.mjs");
-  app = await startServer({ port: 39000 + Math.floor(Math.random() * 1500), open: false });
-  token = app.token;
+  const { createCore } = await import("../../src/server/app.mjs");
+  app = await createCore();
 });
 
 after(async () => {
-  await app?.close();
   await mock?.close();
   await rm(tempRoot, { recursive: true, force: true });
 });
@@ -91,8 +93,9 @@ test("bootstrap exposes five targets and provider-only metadata", async () => {
   assert.ok(payload.protocols.every((p) => p.short && p.hint));
   assert.equal(payload.catalog, undefined);
   assert.ok(payload.app.home.endsWith("home"));
-  const unauth = await request("/api/state", { auth: false });
-  assert.equal(unauth.status, 401);
+  const unknown = await request("/api/unknown");
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.payload.error.code, "not_found");
 });
 
 test("discovers OpenAI-compatible models and keeps provider values as-is", async () => {
@@ -1339,7 +1342,7 @@ test("manual model edits are written flat into the internal config", async () =>
   assert.equal(model.vision, true);
   assert.equal(model.reasoning, true);
   assert.equal(model.tools, true);
-  assert.equal(model.sources.vision, "config");
+  assert.equal(model.sources.vision, "manual");
 });
 
 test("maintains a human-readable internal config and reloads edits", async () => {
@@ -1508,4 +1511,193 @@ test("DSH always disables reasoning regardless of reasoningMode", async () => {
     assert.equal(text.match(/reasoningEfforts: false/g)?.length, 2, `${mode}: ${text}`);
     assert.doesNotMatch(text, /reasoningEfforts: \{\}/);
   }
+});
+
+test("persists discoverPath and manual overrides across reload and can reset them", async () => {
+  const connection = await createConnection({
+    label: "Persist Test",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    discoverPath: "/models",
+  });
+  await discover(connection);
+  const updated = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: { "mock-text-1": { contextWindow: 64000, vision: true } } },
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.payload));
+
+  const saved = JSON.parse(await readFile(path.join(dataDir, "modelport.json"), "utf8"));
+  const savedProvider = saved.providers.find((p) => p.id === connection.providerId);
+  assert.equal(savedProvider.discoverPath, "/models");
+  assert.deepEqual(savedProvider.overrides["mock-text-1"], { contextWindow: 64000, vision: true });
+  assert.ok(savedProvider.baseModels.some((m) => m.id === "mock-text-1"));
+
+  const reloaded = await request("/api/config/reload", { method: "POST", body: {} });
+  assert.equal(reloaded.status, 200, JSON.stringify(reloaded.payload));
+  let state = await request("/api/state");
+  let restored = state.payload.connections.find((c) => c.id === connection.id);
+  assert.equal(restored.discoverPath, "/models");
+  assert.deepEqual(restored.overrides["mock-text-1"], { contextWindow: 64000, vision: true });
+  let model = restored.models.find((m) => m.id === "mock-text-1");
+  assert.equal(model.contextWindow, 64000);
+  assert.equal(model.vision, true);
+  assert.equal(model.sources.vision, "manual");
+
+  const reset = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: {} },
+  });
+  assert.equal(reset.status, 200, JSON.stringify(reset.payload));
+  state = await request("/api/state");
+  restored = state.payload.connections.find((c) => c.id === connection.id);
+  model = restored.models.find((m) => m.id === "mock-text-1");
+  assert.equal(model.contextWindow, 128000);
+  assert.equal(model.vision, null);
+});
+
+test("importing an env-referenced key keeps the env reference without snapshotting into vault", async () => {
+  const piFile = path.join(home, ".pi", "agent", "models.json");
+  await mkdir(path.dirname(piFile), { recursive: true });
+  let doc = { $schema: "https://pi.dev/schemas/models.schema.json", providers: {} };
+  try {
+    doc = JSON.parse(await readFile(piFile, "utf8"));
+  } catch {
+    /* start fresh */
+  }
+  doc.providers = doc.providers || {};
+  doc.providers["env-import-test"] = {
+    name: "Env Import Test",
+    baseUrl: `${mock.url}/v1`,
+    api: "anthropic-messages",
+    apiKey: "$MODELPORT_TEST_IMPORT_KEY",
+    models: [{ id: "env-model" }],
+  };
+  await writeFile(piFile, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+  process.env.MODELPORT_TEST_IMPORT_KEY = "snapshot-secret-value";
+  try {
+    const scan = await request("/api/import/scan");
+    assert.equal(scan.status, 200, JSON.stringify(scan.payload));
+    const candidate = scan.payload.candidates.find((c) => c.providerId === "env-import-test");
+    assert.ok(candidate, "candidate should be scanned");
+    assert.equal(candidate.keyHint, "$MODELPORT_TEST_IMPORT_KEY");
+    assert.equal(JSON.stringify(scan.payload).includes("snapshot-secret-value"), false);
+    const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
+    assert.equal(imported.status, 200, JSON.stringify(imported.payload));
+    const connection = imported.payload.imported[0];
+    assert.equal(connection.keyEnv, "MODELPORT_TEST_IMPORT_KEY");
+    assert.equal(connection.keyHint, "$MODELPORT_TEST_IMPORT_KEY");
+    const vault = JSON.parse(await readFile(path.join(dataDir, "credentials.json"), "utf8"));
+    assert.equal(vault.keys[connection.id], undefined);
+  } finally {
+    delete process.env.MODELPORT_TEST_IMPORT_KEY;
+  }
+});
+
+test("rejects plans when target files or provider state changed and blocks re-applying", async () => {
+  const connection = await createConnection({
+    label: "Stale Plan Test",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+  });
+  await discover(connection);
+  const staleDir = path.join(home, "stale-test");
+  const staleFile = path.join(staleDir, "models.json");
+  const sourceStaleFile = path.join(staleDir, "source-stale", "models.json");
+  const consumedFile = path.join(staleDir, "consumed", "models.json");
+  const makePlan = (configPath) =>
+    plan({
+      selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }],
+      targets: [{ id: "pi", enabled: true, options: { keyMode: "none", configPath } }],
+    });
+
+  const filePlan = await makePlan(staleFile);
+  assert.equal(filePlan.status, 200, JSON.stringify(filePlan.payload));
+  await mkdir(staleDir, { recursive: true });
+  await writeFile(staleFile, "external edit\n", "utf8");
+  const staleApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: filePlan.payload.plan.id, backup: true },
+  });
+  assert.equal(staleApply.status, 409, JSON.stringify(staleApply.payload));
+  assert.equal(staleApply.payload.error.code, "plan_stale");
+  assert.equal(await readFile(staleFile, "utf8"), "external edit\n");
+
+  const sourcePlan = await makePlan(sourceStaleFile);
+  assert.equal(sourcePlan.status, 200, JSON.stringify(sourcePlan.payload));
+  const changed = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: { "mock-text-1": { vision: true } } },
+  });
+  assert.equal(changed.status, 200, JSON.stringify(changed.payload));
+  const sourceStaleApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: sourcePlan.payload.plan.id, backup: true },
+  });
+  assert.equal(sourceStaleApply.status, 409, JSON.stringify(sourceStaleApply.payload));
+  assert.equal(sourceStaleApply.payload.error.code, "plan_stale");
+  assert.equal(existsSync(sourceStaleFile), false);
+
+  const consumedPlan = await makePlan(consumedFile);
+  assert.equal(consumedPlan.status, 200, JSON.stringify(consumedPlan.payload));
+  const firstApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: consumedPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(firstApply.status, 200, JSON.stringify(firstApply.payload));
+  assert.ok(firstApply.payload.results.some((r) => r.applied));
+  const secondApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: consumedPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(secondApply.status, 409, JSON.stringify(secondApply.payload));
+  assert.equal(secondApply.payload.error.code, "plan_consumed");
+});
+
+test("removed connection headers disappear on the next apply while unrelated target headers stay", async () => {
+  const connection = await createConnection({
+    label: "Header Ownership Test",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    headers: { "x-auth": "old", "x-keep": "one" },
+  });
+  await discover(connection);
+  const targetOptions = { id: "opencode", enabled: true, options: { keyMode: "none" } };
+  const select = { selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }], targets: [targetOptions] };
+  const file = path.join(home, ".config", "opencode", "opencode.json");
+
+  const firstPlan = await plan(select);
+  assert.equal(firstPlan.status, 200, JSON.stringify(firstPlan.payload));
+  const firstApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: firstPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(firstApply.status, 200, JSON.stringify(firstApply.payload));
+  let doc = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(doc.providers[connection.providerId].headers, { "x-auth": "old", "x-keep": "one" });
+
+  doc.providers[connection.providerId].headers["x-manual"] = "keep-me";
+  await writeFile(file, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+
+  const patched = await request(`/api/connections/${connection.id}`, {
+    method: "PATCH",
+    body: { headers: { "x-keep": "two" } },
+  });
+  assert.equal(patched.status, 200, JSON.stringify(patched.payload));
+
+  const secondPlan = await plan(select);
+  assert.equal(secondPlan.status, 200, JSON.stringify(secondPlan.payload));
+  const secondApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: secondPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(secondApply.status, 200, JSON.stringify(secondApply.payload));
+  doc = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(doc.providers[connection.providerId].headers, {
+    "x-manual": "keep-me",
+    "x-keep": "two",
+  });
 });

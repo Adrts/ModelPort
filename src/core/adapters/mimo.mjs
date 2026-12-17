@@ -74,6 +74,7 @@ import { targetMetadata } from "../targets.mjs";
 import { parseJsonc } from "../util.mjs";
 import {
   formattedCost,
+  mergeHeaders,
   opencodeModelKey,
   resolveModelLimits,
   targetBaseUrl,
@@ -103,7 +104,7 @@ function mimoBaseUrl(protocol, baseUrl) {
   return /\/v1$/i.test(clean) ? clean : `${clean}/v1`;
 }
 
-function buildProvider(entry, options, includeCosts, limits, warnings) {
+function buildProvider(entry, options, includeCosts, limits, warnings, managedHeaders = []) {
   const existing = entry.existingProvider || {};
   const settings = { ...(existing.options || {}) };
   settings.baseURL = mimoBaseUrl(entry.connection.protocol, entry.connection.baseUrl);
@@ -116,9 +117,9 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
     settings.apiKey = entry.apiKey;
     warnings.add("API Key 会以明文写入 mimocode.json，请勿把该文件提交到公开仓库。");
   }
-  if (Object.keys(entry.connection.headers || {}).length) {
-    settings.headers = { ...(existing.options?.headers || {}), ...entry.connection.headers };
-  }
+  const headers = mergeHeaders(existing.options?.headers, entry.connection.headers, managedHeaders);
+  if (Object.keys(headers).length) settings.headers = headers;
+  else delete settings.headers;
   const provider = {
     ...existing,
     name: entry.connection.label,
@@ -208,7 +209,14 @@ export const mimoAdapter = {
 
     for (const entry of ctx.entries) {
       entry.existingProvider = doc.provider[entry.providerId] || {};
-      doc.provider[entry.providerId] = buildProvider(entry, ctx.options, ctx.includeCosts, ctx.limits, warnings);
+      doc.provider[entry.providerId] = buildProvider(
+        entry,
+        ctx.options,
+        ctx.includeCosts,
+        ctx.limits,
+        warnings,
+        ctx.managedHeaders?.[entry.providerId],
+      );
     }
 
     const content = `${JSON.stringify({ $schema: doc.$schema, ...doc }, null, 2)}\n`;

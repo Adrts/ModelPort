@@ -4,13 +4,13 @@
   Build a portable ModelPort package that runs on Windows PCs without Node.js.
 
 .DESCRIPTION
-  ModelPort has zero npm dependencies, so a portable build only needs:
+  ModelPort has zero npm dependencies. The portable package contains:
     - the project files (src/, package.json, start.cmd, ...)
     - a Windows node.exe inside runtime\
 
-  start.cmd prefers runtime\node.exe over a system-wide Node.js, so the
-  resulting folder (or zip) can be copied to any Windows 10/11 machine and
-  started by double-clicking start.cmd.
+  The desktop UI uses Python + Tkinter; the target PC needs Python 3.10+
+  installed (or a Python runtime placed at runtime\pythonw.exe). Node.js
+  does not need to be installed because runtime\node.exe is bundled.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File build-portable.ps1
@@ -77,7 +77,7 @@ try {
     $stage = Join-Path $tmp $Name
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-    $items = @("src", "start.cmd", "package.json", "README.md", "LICENSE")
+    $items = @("src", "start.cmd", "start.ps1", "start.sh", "package.json", "README.md", "LICENSE")
     foreach ($item in $items) {
         $src = Join-Path $root $item
         if (-not (Test-Path $src)) { throw "Missing required file: $item" }
@@ -101,6 +101,7 @@ try {
     Write-Host "[build] Done." -ForegroundColor Green
     Write-Host ("        {0}  ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB))
     Write-Host "        Unzip, then double-click start.cmd on the target PC."
+    Write-Host "        Note: the desktop UI requires Python 3.10+ with Tkinter."
 }
 catch {
     Write-Host ""
