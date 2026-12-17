@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { startMockProvider } from "../support/mock-provider.mjs";
+import { parseYaml } from "../../src/core/yaml.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tempRoot = path.join(root, ".tmp", `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -57,6 +58,11 @@ before(async () => {
   process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
   // ZCode 桌面端会向子进程注入该变量；测试里必须指向临时 home，避免读到真实配置。
   process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = path.join(home, ".zcode", "v2", "provider_config.json");
+  // OMP 沿用 Pi 的环境变量名；显式固定到临时 home，避免读到宿主机真实配置。
+  process.env.PI_CONFIG_DIR = ".omp";
+  delete process.env.PI_CODING_AGENT_DIR;
+  delete process.env.OMP_PROFILE;
+  delete process.env.PI_PROFILE;
   const { createCore } = await import("../../src/server/app.mjs");
   app = await createCore();
 });
@@ -66,12 +72,12 @@ after(async () => {
   await rm(tempRoot, { recursive: true, force: true });
 });
 
-test("bootstrap exposes five targets and provider-only metadata", async () => {
+test("bootstrap exposes six targets and provider-only metadata", async () => {
   const { status, payload } = await request("/api/state");
   assert.equal(status, 200);
   assert.equal(payload.app.name, "ModelPort");
-  assert.equal(payload.targets.length, 5);
-  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "opencode", "pi", "zcode"]);
+  assert.equal(payload.targets.length, 6);
+  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "omp", "opencode", "pi", "zcode"]);
   const dsh = payload.targets.find((t) => t.id === "dsh");
   assert.deepEqual(dsh.defaults, { enabled: true, keyMode: "env", configPath: "" });
   assert.deepEqual(dsh.keyModes, ["env", "none"]);
@@ -82,6 +88,15 @@ test("bootstrap exposes five targets and provider-only metadata", async () => {
   assert.equal(mimo.mark, "MiMo");
   assert.ok(mimo.compatibleProtocols.includes("anthropic"));
   assert.ok(mimo.path.includes("mimocode") && /mimocode\.jsonc?$/.test(mimo.path));
+  const omp = payload.targets.find((t) => t.id === "omp");
+  assert.deepEqual(omp.defaults, { enabled: true, keyMode: "literal", configPath: "" });
+  assert.deepEqual(omp.keyModes, ["literal", "env", "none"]);
+  assert.equal(omp.mark, "OMP");
+  assert.equal(omp.keyModeLabels.env, "写入环境变量名");
+  assert.ok(omp.name.includes("Oh My Pi"));
+  assert.ok(omp.path.endsWith(path.join(".omp", "agent", "models.yml")));
+  assert.equal(omp.exists, false);
+  assert.ok(omp.compatibleProtocols.includes("anthropic") && omp.compatibleProtocols.includes("openai-responses"));
   const zcode = payload.targets.find((t) => t.id === "zcode");
   assert.deepEqual(zcode.defaults, { enabled: true, keyMode: "literal", configPath: "" });
   assert.deepEqual(zcode.keyModes, ["literal", "none"]);
@@ -392,6 +407,369 @@ test("import scan reads MiMo Code providers without exposing keys", async () => 
   assert.equal(imported.payload.imported.length, 1);
   assert.equal(imported.payload.imported[0].label, "MiMo Import");
   assert.equal(imported.payload.imported[0].modelCount, 1);
+});
+
+test("builds Oh My Pi models.yml and preserves unrelated settings", async () => {
+  const connection = await createConnection({
+    label: "Mock OMP",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_OMP_API_KEY",
+    headers: { "X-Team": "infra" },
+  });
+  await discover(connection);
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    `# user comment should warn when dropped
+modelRoles:
+  default: old/model
+providers:
+  ${connection.label}:
+    baseUrl: https://stale.example/v1
+    api: openai-completions
+    customProviderField: keep-me
+    headers:
+      X-Existing: keep
+    models:
+      - id: stale-model
+  old-provider:
+    baseUrl: https://old.example/v1
+    api: openai-completions
+    models:
+      - id: old-model
+fallbackImageCountBudget: 7
+providerIcons:
+  ${connection.providerId}: provider:openai
+`,
+    "utf8",
+  );
+  const selections = [{ connectionId: connection.id, modelIds: ["mock-vision-1", "mock-text-1"] }];
+  const planResult = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(planResult.status, 200, JSON.stringify(planResult.payload));
+  const ompFile = planResult.payload.plan.files.find((f) => f.targetId === "omp");
+  assert.ok(ompFile, JSON.stringify(planResult.payload));
+  assert.equal(ompFile.path, file);
+  assert.equal(ompFile.format, "yaml");
+  assert.equal(ompFile.status, "update");
+  assert.ok(!ompFile.contentMasked.includes("test-key"));
+  assert.ok(ompFile.contentMasked.includes("••••••••••••"));
+  assert.ok(ompFile.warnings.some((w) => w.includes("注释")), JSON.stringify(ompFile.warnings));
+  assert.ok(ompFile.warnings.some((w) => w.includes("明文")), JSON.stringify(ompFile.warnings));
+  assert.match(ompFile.contentMasked, /api: openai-completions/);
+  assert.match(ompFile.contentMasked, /supportsTools: true/);
+  assert.match(ompFile.contentMasked, /contextWindow: 200000/);
+  assert.match(ompFile.contentMasked, /maxTokens: 32000/);
+  const doc = parseYaml(ompFile.contentMasked.replaceAll("••••••••••••", "test-key"), {
+    label: file,
+  }).value;
+  assert.equal(doc.modelRoles.default, "old/model");
+  assert.equal(doc.fallbackImageCountBudget, 7);
+  assert.equal(doc.providerIcons[connection.providerId], "provider:openai");
+  assert.deepEqual(Object.keys(doc.providers), ["Mock OMP"]);
+  assert.equal(connection.label, "Mock OMP");
+  const provider = doc.providers["Mock OMP"];
+  assert.equal(provider.baseUrl, `${mock.url}/v1`);
+  assert.equal(provider.api, "openai-completions");
+  assert.equal(provider.apiKey, "test-key");
+  assert.equal(provider.customProviderField, "keep-me");
+  assert.deepEqual(provider.headers, { "X-Existing": "keep", "X-Team": "infra" });
+  assert.deepEqual(provider.models.map((m) => m.id).sort(), ["mock-text-1", "mock-vision-1"]);
+  const vision = provider.models.find((m) => m.id === "mock-vision-1");
+  assert.equal(vision.name, "Mock Vision One");
+  assert.equal(vision.reasoning, true);
+  assert.deepEqual(vision.input, ["text", "image"]);
+  assert.equal(vision.supportsTools, true);
+  assert.equal(vision.contextWindow, 200000);
+  assert.equal(vision.maxTokens, 32000);
+  const text = provider.models.find((m) => m.id === "mock-text-1");
+  assert.equal("input" in text, false);
+  assert.equal("reasoning" in text, false);
+  assert.equal(text.supportsTools, true);
+  assert.equal(text.contextWindow, 128000);
+  assert.equal(text.maxTokens, 16384);
+
+  const apply = await request("/api/apply", { method: "POST", body: { planId: planResult.payload.plan.id, backup: true } });
+  assert.equal(apply.status, 200, JSON.stringify(apply.payload));
+  const written = await readFile(file, "utf8");
+  assert.doesNotMatch(written, /old-provider|old-model|stale-model|user comment/);
+  const saved = parseYaml(written, { label: file }).value;
+  assert.equal(saved.modelRoles.default, "old/model");
+  assert.equal(saved.providers["Mock OMP"].apiKey, "test-key");
+  await assert.rejects(readFile(path.join(home, ".omp", "agent", "config.yml"), "utf8"), /ENOENT/);
+
+  const replan = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(replan.status, 200, JSON.stringify(replan.payload));
+  const again = replan.payload.plan.files.find((f) => f.targetId === "omp");
+  assert.equal(again.status, "unchanged");
+});
+
+test("maps Oh My Pi protocols and key modes without leaking secrets", async () => {
+  const envConnection = await createConnection({
+    label: "OMP Env",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_OMP_ENV_KEY",
+  });
+  await discover(envConnection);
+  const claude = await createConnection({
+    label: "OMP Claude",
+    protocol: "anthropic",
+    baseUrl: `${mock.url}/anthropic`,
+    apiKey: "anthropic-key",
+    keyEnv: "MOCK_OMP_CLAUDE_KEY",
+  });
+  await discover(claude);
+  const responses = await createConnection({
+    label: "OMP Responses",
+    protocol: "openai-responses",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+  });
+  await discover(responses);
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  const selections = [
+    { connectionId: envConnection.id, modelIds: ["mock-text-1"] },
+    { connectionId: claude.id, modelIds: ["mock-claude-3-5-sonnet"] },
+    { connectionId: responses.id, modelIds: ["mock-vision-1"] },
+  ];
+
+  const envPlan = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "env" } }],
+  });
+  assert.equal(envPlan.status, 200, JSON.stringify(envPlan.payload));
+  const envFile = envPlan.payload.plan.files.find((f) => f.targetId === "omp");
+  for (const secret of ["test-key", "anthropic-key"]) {
+    assert.ok(!envFile.contentMasked.includes(secret), secret);
+  }
+  const envDoc = parseYaml(envFile.contentMasked, { label: file }).value;
+  assert.deepEqual(Object.keys(envDoc.providers).sort(), ["OMP Claude", "OMP Env", "OMP Responses"]);
+  const envProvider = envDoc.providers["OMP Env"];
+  assert.equal(envProvider.apiKey, "MOCK_OMP_ENV_KEY");
+  assert.equal(envProvider.api, "openai-completions");
+  const claudeProvider = envDoc.providers["OMP Claude"];
+  assert.equal(claudeProvider.apiKey, "MOCK_OMP_CLAUDE_KEY");
+  assert.equal(claudeProvider.api, "anthropic-messages");
+  assert.equal(claudeProvider.auth, "apiKey");
+  assert.equal(claudeProvider.baseUrl, `${mock.url}/anthropic`);
+  const responsesProvider = envDoc.providers["OMP Responses"];
+  assert.equal(responsesProvider.apiKey, "OMP_RESPONSES_API_KEY");
+  assert.equal(responsesProvider.api, "openai-responses");
+  assert.ok(
+    envFile.warnings.some((w) => w.includes("MOCK_OMP_ENV_KEY") && w.includes("启动 OMP 前")),
+    JSON.stringify(envFile.warnings),
+  );
+  assert.ok(
+    envFile.warnings.some((w) => w.includes("OMP_RESPONSES_API_KEY") && w.includes("启动 OMP 前")),
+    JSON.stringify(envFile.warnings),
+  );
+
+  await writeFile(
+    file,
+    `providers:
+  ${envConnection.label}:
+    baseUrl: https://stale.example/v1
+    api: openai-completions
+    apiKey: OLD_LITERAL_KEY
+    auth: oauth
+    models:
+      - id: stale-model
+`,
+    "utf8",
+  );
+  const nonePlan = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "none" } }],
+  });
+  assert.equal(nonePlan.status, 200, JSON.stringify(nonePlan.payload));
+  const noneFile = nonePlan.payload.plan.files.find((f) => f.targetId === "omp");
+  for (const secret of ["test-key", "anthropic-key", "OLD_LITERAL_KEY"]) {
+    assert.ok(!noneFile.contentMasked.includes(secret), secret);
+  }
+  const noneDoc = parseYaml(noneFile.contentMasked, { label: file }).value;
+  assert.equal(noneDoc.providers["OMP Env"].auth, "oauth");
+  assert.equal("apiKey" in noneDoc.providers["OMP Env"], false);
+  assert.equal(noneDoc.providers["OMP Claude"].auth, "none");
+  assert.equal(noneDoc.providers["OMP Responses"].auth, "none");
+  assert.equal("apiKey" in noneDoc.providers["OMP Responses"], false);
+  assert.ok(noneFile.warnings.some((w) => w.includes("未写入 API Key")), JSON.stringify(noneFile.warnings));
+});
+
+test("refuses to rewrite Oh My Pi YAML with anchors or tags", async () => {
+  const connection = globalThis.openaiConnection;
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  const anchored = `providers:
+  mock-provider: &base
+    baseUrl: https://anchor.example/v1
+    api: openai-completions
+    models: []
+  other-provider: *base
+`;
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, anchored, "utf8");
+  try {
+    const result = await plan({
+      selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }],
+      targets: [
+        { id: "opencode", enabled: true, options: { keyMode: "none" } },
+        { id: "omp", enabled: true, options: { keyMode: "none" } },
+      ],
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.payload));
+    const target = result.payload.plan.targets.find((t) => t.id === "omp");
+    assert.equal(target.ok, false);
+    assert.match(target.error, /锚点|别名|标签/);
+    assert.equal(result.payload.plan.files.some((f) => f.targetId === "omp"), false);
+    assert.equal(await readFile(file, "utf8"), anchored);
+  } finally {
+    await rm(file, { force: true });
+  }
+});
+
+test("writes back to an existing Oh My Pi models.yaml", async () => {
+  const connection = globalThis.openaiConnection;
+  const dir = path.join(home, ".omp", "agent");
+  const yml = path.join(dir, "models.yml");
+  const yaml = path.join(dir, "models.yaml");
+  await mkdir(dir, { recursive: true });
+  await rm(yml, { force: true });
+  await writeFile(yaml, "providers: {}\n", "utf8");
+  try {
+    const result = await plan({
+      selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }],
+      targets: [{ id: "omp", enabled: true, options: { keyMode: "none" } }],
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.payload));
+    const file = result.payload.plan.files.find((f) => f.targetId === "omp");
+    assert.equal(file.path, yaml);
+    const state = await request("/api/state");
+    const omp = state.payload.targets.find((t) => t.id === "omp");
+    assert.equal(omp.path, yaml);
+    assert.equal(omp.exists, true);
+  } finally {
+    await rm(yaml, { force: true });
+  }
+});
+
+test("import scan reads Oh My Pi models.yml without exposing keys", async () => {
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    `providers:
+  omp-import-literal:
+    baseUrl: https://omp-import.example/v1
+    api: openai-completions
+    apiKey: omp-import-literal-secret
+    headers:
+      X-OMP: imported
+    models:
+      - id: omp-model-a
+        name: OMP Model A
+        reasoning: true
+        input: [text, image]
+        supportsTools: true
+        contextWindow: 64000
+        maxTokens: 4096
+  omp-import-env:
+    baseUrl: https://omp-env.example/v1
+    api: anthropic-messages
+    apiKey: OMP_IMPORT_ENV_KEY
+    models:
+      - id: omp-model-b
+  omp-import-command:
+    baseUrl: https://omp-command.example/v1
+    api: openai-responses
+    apiKey: "!echo no-such-command"
+    models:
+      - id: omp-model-c
+  omp-import-gemini:
+    baseUrl: https://gemini.example
+    api: google-generative-ai
+    models:
+      - id: gemini-model
+  OMP-Import-MixedCase:
+    baseUrl: https://omp-mixed.example/v1
+    api: openai-responses
+    apiKey: omp-mixed-secret
+    models:
+      - id: omp-model-d
+`,
+    "utf8",
+  );
+  process.env.OMP_IMPORT_ENV_KEY = "omp-env-secret-value";
+  try {
+    const { status, payload } = await request("/api/import/scan");
+    assert.equal(status, 200, JSON.stringify(payload));
+    const serialized = JSON.stringify(payload);
+    for (const secret of ["omp-import-literal-secret", "omp-env-secret-value", "omp-mixed-secret"]) {
+      assert.equal(serialized.includes(secret), false, secret);
+    }
+    assert.ok(
+      payload.warnings.some((w) => w.includes("Oh My Pi") && w.includes("Gemini")),
+      JSON.stringify(payload.warnings),
+    );
+    const ompCandidates = payload.candidates.filter((c) => c.source === "omp");
+    const literal = ompCandidates.find((c) => c.providerId === "omp-import-literal");
+    assert.ok(literal, JSON.stringify(payload.candidates));
+    assert.equal(literal.protocol, "openai-chat");
+    assert.equal(literal.label, "omp-import-literal");
+    assert.equal(literal.hasKey, true);
+    assert.equal(literal.keyHint, "omp-…cret");
+    assert.ok(!("apiKey" in literal));
+    assert.equal(literal.models[0].contextWindow, 64000);
+    assert.equal(literal.models[0].maxOutput, 4096);
+    assert.equal(literal.models[0].vision, true);
+    assert.equal(literal.models[0].reasoning, true);
+    assert.equal(literal.models[0].tools, true);
+    const envCandidate = ompCandidates.find((c) => c.providerId === "omp-import-env");
+    assert.ok(envCandidate, JSON.stringify(payload.candidates));
+    assert.equal(envCandidate.protocol, "anthropic");
+    assert.equal(envCandidate.keyEnv, "OMP_IMPORT_ENV_KEY");
+    assert.equal(envCandidate.hasKey, true);
+    assert.equal(envCandidate.keyHint, "$OMP_IMPORT_ENV_KEY");
+    const commandCandidate = ompCandidates.find((c) => c.providerId === "omp-import-command");
+    assert.ok(commandCandidate, JSON.stringify(payload.candidates));
+    assert.equal(commandCandidate.protocol, "openai-responses");
+    assert.equal(commandCandidate.hasKey, false);
+    assert.equal(commandCandidate.keyEnv, "");
+    assert.equal(ompCandidates.some((c) => c.providerId === "omp-import-gemini"), false);
+    const mixedCandidate = ompCandidates.find((c) => c.providerId === "OMP-Import-MixedCase");
+    assert.ok(mixedCandidate, JSON.stringify(payload.candidates));
+    assert.equal(mixedCandidate.label, "OMP-Import-MixedCase");
+    assert.equal(mixedCandidate.protocol, "openai-responses");
+
+    const imported = await request("/api/import", {
+      method: "POST",
+      body: { ids: [literal.id, envCandidate.id, mixedCandidate.id] },
+    });
+    assert.equal(imported.status, 200, JSON.stringify(imported.payload));
+    assert.equal(imported.payload.imported.length, 3);
+    const importedLiteral = imported.payload.imported.find((c) => c.providerId === "omp-import-literal");
+    assert.equal(importedLiteral.label, "omp-import-literal");
+    assert.equal(importedLiteral.hasKey, true);
+    assert.equal(importedLiteral.modelCount, 1);
+    assert.deepEqual(importedLiteral.headers, { "X-OMP": "imported" });
+    const importedMixed = imported.payload.imported.find((c) => c.providerId === "omp-import-mixedcase");
+    assert.equal(importedMixed.label, "OMP-Import-MixedCase");
+    const importedEnv = imported.payload.imported.find((c) => c.providerId === "omp-import-env");
+    assert.equal(importedEnv.keyEnv, "OMP_IMPORT_ENV_KEY");
+    assert.equal(importedEnv.keyHint, "$OMP_IMPORT_ENV_KEY");
+    const vault = JSON.parse(await readFile(path.join(dataDir, "credentials.json"), "utf8"));
+    assert.equal(vault.keys[importedEnv.id], undefined);
+  } finally {
+    delete process.env.OMP_IMPORT_ENV_KEY;
+  }
 });
 
 test("writes and merges ZCode provider_config.json without touching other rules", async () => {
@@ -1034,6 +1412,7 @@ test("caps context and output across all adapters", async () => {
       { id: "opencode", enabled: true, options: { keyMode: "none" } },
       { id: "mimo", enabled: true, options: { keyMode: "none" } },
       { id: "pi", enabled: true, options: { keyMode: "none" } },
+      { id: "omp", enabled: true, options: { keyMode: "none" } },
       { id: "dsh", enabled: true, options: { keyMode: "none" } },
       { id: "zcode", enabled: true, options: { keyMode: "none" } },
     ],
@@ -1062,6 +1441,14 @@ test("caps context and output across all adapters", async () => {
   assert.equal(piModel.contextWindow, 131072);
   assert.equal(piModel.maxTokens, 30000);
   assert.ok(file("pi").warnings.some((w) => w.includes("最大上下文上限 131072")));
+
+  const ompFile = file("omp");
+  const omp = parseYaml(ompFile.contentMasked, { label: "omp" }).value;
+  const ompModel = omp.providers["Mock Provider"].models.find((m) => m.id === "mock-vision-1");
+  assert.equal(ompModel.contextWindow, 131072);
+  assert.equal(ompModel.maxTokens, 30000);
+  assert.ok(ompFile.warnings.some((w) => w.includes("最大上下文上限 131072")));
+  assert.ok(ompFile.warnings.some((w) => w.includes("最大输出上限 30000")));
 
   const dsh = file("dsh").contentMasked;
   assert.match(dsh, /contextWindow: 131072/);
