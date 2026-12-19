@@ -1,19 +1,19 @@
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { applyOverrides } from "./enrich.mjs";
+import { applyOverrides, validateOverrides } from "./enrich.mjs";
 import { prettyModelName } from "./heuristics.mjs";
 import { clampInt, normalizeBaseUrl, nowIso, parseJsonc, slugify, UserError, writeFileAtomic } from "./util.mjs";
-import { defaultAgentOptions, PROTOCOL_VALUES, TARGET_IDS } from "./targets.mjs";
+import { defaultAgentOptions, PROTOCOL_VALUES } from "./targets.mjs";
 
 export const CONFIG_VERSION = 2;
 export const CONFIG_FILENAME = "modelport.json";
 export const SCHEMA_FILENAME = "modelport.schema.json";
 export const CONFIG_SCHEMA_REF = `./${SCHEMA_FILENAME}`;
 export { PROTOCOL_VALUES };
-export const AGENT_IDS = TARGET_IDS;
 
 export const DEFAULT_LIMITS = {
   maxOutput: 0,
+  maxContext: 0,
   contextMode: "input",
   contextIncludesOutput: true,
 };
@@ -30,6 +30,8 @@ export function normalizeLimits(input = {}, warnings = []) {
   }
   const cap = Number(input.maxOutput);
   if (Number.isFinite(cap) && cap >= 0) limits.maxOutput = Math.min(Math.round(cap), MAX_LIMIT_TOKENS);
+  const contextCap = Number(input.maxContext);
+  if (Number.isFinite(contextCap) && contextCap >= 0) limits.maxContext = Math.min(Math.round(contextCap), MAX_LIMIT_TOKENS);
   if (input.contextMode === "input" || input.contextMode === "window") limits.contextMode = input.contextMode;
   if (typeof input.contextIncludesOutput === "boolean") limits.contextIncludesOutput = input.contextIncludesOutput;
   return limits;
@@ -62,23 +64,6 @@ export function normalizeAgentOptions(input = {}, warnings = []) {
   return out;
 }
 
-const LIMIT_FIELDS = ["contextWindow", "maxOutput"];
-const CAPABILITY_FIELDS = [
-  "vision",
-  "video",
-  "pdf",
-  "reasoning",
-  "tools",
-  "structuredOutput",
-  "webSearch",
-  "midConversationSystem",
-];
-const SOURCE_VALUES = ["provider", "manual", "config"];
-
-function asObject(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
 function normalizeModel(raw, providerId, warnings) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     warnings.push(`${providerId}: 忽略了无效的模型条目。`);
@@ -102,50 +87,32 @@ function normalizeModel(raw, providerId, warnings) {
     ? Math.min(output, Math.max(1024, Math.floor(contextWindow / 2)))
     : output;
 
-  const caps = asObject(raw.capabilities);
-  const capabilities = {};
-  for (const key of CAPABILITY_FIELDS) {
-    if (typeof caps[key] === "boolean") capabilities[key] = caps[key];
-  }
+  // 能力字段平铺在模型对象上；只读取当前格式。
+  const vision = typeof raw.vision === "boolean" ? raw.vision : undefined;
+  const reasoning = typeof raw.reasoning === "boolean" ? raw.reasoning : undefined;
+  const tools = typeof raw.tools === "boolean" ? raw.tools : undefined;
 
-  const modalities = (() => {
-    const source = asObject(raw.modalities);
-    const input = Array.isArray(source.input)
-      ? [...new Set(source.input.filter((x) => typeof x === "string"))]
-      : null;
-    const outputModalities = Array.isArray(source.output)
-      ? [...new Set(source.output.filter((x) => typeof x === "string"))]
-      : null;
-    return input || outputModalities
-      ? { ...(input ? { input } : {}), ...(outputModalities ? { output: outputModalities } : {}) }
-      : null;
-  })();
+  const readList = (key) => {
+    const value = Array.isArray(raw[key]) ? raw[key] : null;
+    return value ? [...new Set(value.filter((x) => typeof x === "string"))] : null;
+  };
+  const input = readList("input");
+  const outputModalities = readList("output");
   const reasoningEfforts = Array.isArray(raw.reasoningEfforts)
     ? [...new Set(raw.reasoningEfforts.filter((x) => typeof x === "string"))]
     : [];
-
-  const provenance = {};
-  const prov = asObject(raw.provenance);
-  for (const key of LIMIT_FIELDS) {
-    if (SOURCE_VALUES.includes(prov[key])) provenance[key] = prov[key];
-  }
-  const provCaps = asObject(prov.capabilities);
-  const capProvenance = {};
-  for (const key of CAPABILITY_FIELDS) {
-    if (SOURCE_VALUES.includes(provCaps[key])) capProvenance[key] = provCaps[key];
-  }
-  if (Object.keys(capProvenance).length) provenance.capabilities = capProvenance;
 
   return {
     id,
     name,
     ...(contextWindow !== null ? { contextWindow } : {}),
     ...(maxOutput !== null ? { maxOutput } : {}),
-    ...(Object.keys(capabilities).length ? { capabilities } : {}),
-    ...(modalities ? { modalities } : {}),
+    ...(vision !== undefined ? { vision } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(tools !== undefined ? { tools } : {}),
+    ...(input ? { input } : {}),
+    ...(outputModalities ? { output: outputModalities } : {}),
     ...(reasoningEfforts.length ? { reasoningEfforts } : {}),
-    ...(typeof raw.nativeVision === "boolean" ? { nativeVision: raw.nativeVision } : {}),
-    ...(Object.keys(provenance).length ? { provenance } : {}),
   };
 }
 
@@ -202,15 +169,36 @@ function normalizeProvider(raw, usedIds, warnings) {
     seenModels.add(normalized.id);
     models.push(normalized);
   }
+  const baseModels = [];
+  const seenBaseModels = new Set();
+  for (const model of Array.isArray(raw.baseModels) ? raw.baseModels : []) {
+    const normalized = normalizeModel(model, id, warnings);
+    if (!normalized) continue;
+    if (seenBaseModels.has(normalized.id)) continue;
+    seenBaseModels.add(normalized.id);
+    baseModels.push(normalized);
+  }
+  const discoverPath = typeof raw.discoverPath === "string" ? raw.discoverPath.trim() : "";
+  if (discoverPath && !/^https?:\/\//i.test(discoverPath) && !discoverPath.startsWith("/")) {
+    throw new UserError(`提供商 ${id} 的 discoverPath 必须以 / 开头，或是一个完整 URL。`);
+  }
+  const rawOverrides = validateOverrides(raw.overrides);
+  const overrides = {};
+  for (const [modelId, patch] of Object.entries(rawOverrides)) {
+    if (!seenModels.has(modelId)) continue;
+    if (Object.keys(patch).length) overrides[modelId] = patch;
+  }
   return {
     id,
     name,
     protocol,
     baseUrl,
+    ...(discoverPath ? { discoverPath } : {}),
     ...(apiKeyEnv ? { apiKeyEnv } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
-    ...(raw.discoveredAt ? { discoveredAt: String(raw.discoveredAt) } : {}),
     models,
+    ...(Object.keys(overrides).length ? { overrides } : {}),
+    ...(baseModels.length ? { baseModels } : {}),
   };
 }
 
@@ -287,53 +275,55 @@ export function preferencesFromConfig(config) {
   };
 }
 
+function configModelFromState(model) {
+  const input = Array.isArray(model.modalities?.input) ? model.modalities.input : null;
+  const output = Array.isArray(model.modalities?.output) ? model.modalities.output : null;
+  return {
+    id: model.id,
+    name: model.displayName || prettyModelName(model.id),
+    ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}),
+    ...(model.maxOutput != null ? { maxOutput: model.maxOutput } : {}),
+    ...(typeof model.vision === "boolean" ? { vision: model.vision } : {}),
+    ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
+    ...(typeof model.tools === "boolean" ? { tools: model.tools } : {}),
+    ...(input ? { input } : {}),
+    ...(output ? { output } : {}),
+    ...(Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length
+      ? { reasoningEfforts: model.reasoningEfforts }
+      : {}),
+  };
+}
+
 export function configFromState(state) {
   const preferences = state.preferences || {};
   const providers = [];
   for (const connection of state.connections || []) {
     const providerId = connection.providerId || connection.id;
     const models = [];
+    const baseModels = [];
+    const connectionOverrides = connection.overrides || {};
+    const overrides = {};
     for (const raw of connection.models || []) {
       if (raw.type && raw.type !== "chat") continue;
-      const model = applyOverrides(raw, connection.overrides?.[raw.id]);
-      const capabilities = {};
-      for (const key of CAPABILITY_FIELDS) {
-        if (typeof model[key] === "boolean") capabilities[key] = model[key];
+      const patch = connectionOverrides[raw.id];
+      const model = applyOverrides(raw, patch);
+      models.push(configModelFromState(model));
+      if (patch && Object.keys(patch).length) {
+        overrides[raw.id] = patch;
+        baseModels.push(configModelFromState(raw));
       }
-      const provenance = {};
-      for (const key of LIMIT_FIELDS) {
-        const source = model.sources?.[key];
-        if (source === "manual" || source === "config") provenance[key] = source;
-      }
-      const capProvenance = {};
-      for (const key of CAPABILITY_FIELDS) {
-        const source = model.sources?.[key];
-        if (source === "manual" || source === "config") capProvenance[key] = source;
-      }
-      if (Object.keys(capProvenance).length) provenance.capabilities = capProvenance;
-      models.push({
-        id: model.id,
-        name: model.displayName || prettyModelName(model.id),
-        ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}),
-        ...(model.maxOutput != null ? { maxOutput: model.maxOutput } : {}),
-        ...(Object.keys(capabilities).length ? { capabilities } : {}),
-        ...(model.modalities ? { modalities: model.modalities } : {}),
-        ...(Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length
-          ? { reasoningEfforts: model.reasoningEfforts }
-          : {}),
-        ...(typeof model.nativeVision === "boolean" ? { nativeVision: model.nativeVision } : {}),
-        ...(Object.keys(provenance).length ? { provenance } : {}),
-      });
     }
     providers.push({
       id: providerId,
       name: connection.label,
       protocol: connection.protocol,
       baseUrl: connection.baseUrl,
+      ...(connection.discoverPath ? { discoverPath: connection.discoverPath } : {}),
       ...(connection.keyEnv ? { apiKeyEnv: connection.keyEnv } : {}),
       ...(connection.headers && Object.keys(connection.headers).length ? { headers: connection.headers } : {}),
-      ...(connection.lastDiscovery?.at ? { discoveredAt: connection.lastDiscovery.at } : {}),
       models,
+      ...(Object.keys(overrides).length ? { overrides } : {}),
+      ...(baseModels.length ? { baseModels } : {}),
     });
   }
   const providerIds = new Set(providers.map((p) => p.id));
@@ -358,23 +348,24 @@ export function stateFromConfig(config) {
   const normalized = config.$schema && config.version === CONFIG_VERSION ? config : normalizeConfig(config).config;
   const now = nowIso();
   const connections = normalized.providers.map((provider) => {
-    const models = provider.models.map((model) => {
-      const caps = asObject(model.capabilities);
-      const prov = asObject(model.provenance);
-      const provCaps = asObject(prov.capabilities);
+    const overrides = provider.overrides || {};
+    const baseById = new Map((provider.baseModels || []).map((model) => [model.id, model]));
+    const models = provider.models.map((effectiveModel) => {
+      const model = overrides[effectiveModel.id] && baseById.has(effectiveModel.id)
+        ? baseById.get(effectiveModel.id)
+        : effectiveModel;
       const sources = {};
       const confidence = {};
-      const mark = (key, hasValue, source) => {
+      const mark = (key, hasValue) => {
         if (!hasValue) return;
-        sources[key] = SOURCE_VALUES.includes(source) ? source : "provider";
+        sources[key] = "config";
         confidence[key] = "high";
       };
-      mark("contextWindow", model.contextWindow != null, prov.contextWindow);
-      mark("maxOutput", model.maxOutput != null, prov.maxOutput);
-      for (const key of CAPABILITY_FIELDS) {
-        mark(key, typeof caps[key] === "boolean", provCaps[key]);
-      }
-      const estimated = [];
+      mark("contextWindow", model.contextWindow != null);
+      mark("maxOutput", model.maxOutput != null);
+      mark("vision", typeof model.vision === "boolean");
+      mark("reasoning", typeof model.reasoning === "boolean");
+      mark("tools", typeof model.tools === "boolean");
       return {
         id: model.id,
         displayName: model.name || prettyModelName(model.id),
@@ -383,30 +374,24 @@ export function stateFromConfig(config) {
         canonicalId: model.id,
         contextWindow: model.contextWindow ?? null,
         maxOutput: model.maxOutput ?? null,
-        vision: typeof caps.vision === "boolean" ? caps.vision : null,
-        nativeVision: typeof model.nativeVision === "boolean"
-          ? model.nativeVision
-          : typeof caps.vision === "boolean"
-            ? caps.vision
-            : null,
-        reasoning: typeof caps.reasoning === "boolean" ? caps.reasoning : null,
+        vision: model.vision ?? null,
+        reasoning: model.reasoning ?? null,
         reasoningEfforts: model.reasoningEfforts || [],
-        tools: typeof caps.tools === "boolean" ? caps.tools : null,
-        structuredOutput: typeof caps.structuredOutput === "boolean" ? caps.structuredOutput : null,
-        webSearch: typeof caps.webSearch === "boolean" ? caps.webSearch : null,
-        midConversationSystem:
-          typeof caps.midConversationSystem === "boolean" ? caps.midConversationSystem : null,
-        temperature: true,
-        modalities: model.modalities || null,
+        tools: model.tools ?? null,
+        modalities: model.input || model.output
+          ? {
+              ...(model.input ? { input: model.input } : {}),
+              ...(model.output ? { output: model.output } : {}),
+            }
+          : null,
         cost: null,
-        costSource: null,
         createdAt: null,
         ownedBy: null,
         sources,
         confidence,
-        estimated,
+        estimated: [],
         warnings: [],
-        hasOverrides: Object.values(sources).includes("manual"),
+        hasOverrides: false,
       };
     });
     return {
@@ -416,15 +401,15 @@ export function stateFromConfig(config) {
       protocol: provider.protocol,
       baseUrl: provider.baseUrl,
       headers: provider.headers || {},
-      discoverPath: "",
+      discoverPath: provider.discoverPath || "",
       keyEnv: provider.apiKeyEnv || "",
       source: "config",
       createdAt: now,
       updatedAt: now,
       models,
-      overrides: {},
+      overrides,
       lastDiscovery: {
-        at: provider.discoveredAt || null,
+        at: null,
         endpoint: provider.baseUrl,
         count: models.length,
         warnings: ["来自内部配置文件"],

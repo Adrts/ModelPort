@@ -5,6 +5,7 @@ import { enrichModel } from "./enrich.mjs";
 import { ZCODE_RESERVED_PROVIDER_ID } from "./adapters/shared.mjs";
 import { configPaths } from "./paths.mjs";
 import { parseJsonc } from "./util.mjs";
+import { parseYaml } from "./yaml.mjs";
 
 function readOptional(file) {
   try {
@@ -14,13 +15,14 @@ function readOptional(file) {
   }
 }
 
-function resolveKey(value, env) {
+function resolveKey(value) {
   if (typeof value !== "string" || !value) return { apiKey: "", keyEnv: "" };
   const braced = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value.trim());
   const dollar = /^\$([A-Za-z_][A-Za-z0-9_]*)$/.exec(value.trim());
   const opencodeEnv = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value.trim());
   const name = braced?.[1] || dollar?.[1] || opencodeEnv?.[1] || "";
-  if (name) return { apiKey: env[name] || "", keyEnv: name };
+  // 环境变量引用只保留变量名：导入后继续在运行时读取，避免把当前值快照进 Vault。
+  if (name) return { apiKey: "", keyEnv: name };
   if (value.startsWith("!") || value.startsWith("$$")) return { apiKey: "", keyEnv: "" };
   return { apiKey: value, keyEnv: "" };
 }
@@ -67,9 +69,35 @@ function rawFromPiModel(model) {
     maxOutput: model.maxTokens,
     vision: Array.isArray(model.input) ? model.input.includes("image") : undefined,
     reasoning: typeof model.reasoning === "boolean" ? model.reasoning : undefined,
-    tools: undefined,
     modalities: Array.isArray(model.input) ? { input: model.input, output: ["text"] } : undefined,
   };
+}
+
+function rawFromOmpModel(model) {
+  const input = Array.isArray(model.input) ? model.input.filter((value) => typeof value === "string") : undefined;
+  return {
+    id: model.id,
+    displayName: typeof model.name === "string" ? model.name : null,
+    contextWindow: model.contextWindow,
+    maxOutput: model.maxTokens,
+    vision: input ? input.includes("image") : undefined,
+    reasoning: typeof model.reasoning === "boolean" ? model.reasoning : undefined,
+    tools: typeof model.supportsTools === "boolean" ? model.supportsTools : undefined,
+    modalities: input ? { input, output: ["text"] } : undefined,
+  };
+}
+
+/** OMP 的 apiKey 先按环境变量名解析；未设置或为空时才当作字面密钥。 */
+function resolveOmpKey(value, env = {}) {
+  if (typeof value !== "string" || !value) return { apiKey: "", keyEnv: "" };
+  if (value.startsWith("!")) return { apiKey: "", keyEnv: "" };
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
+    // 与 OMP 的 $envExact 一致：Windows 上变量名大小写也必须完全匹配。
+    const exact = Object.keys(env || {}).includes(value);
+    const resolved = exact ? env[value] : undefined;
+    if (typeof resolved === "string" && resolved !== "") return { apiKey: "", keyEnv: value };
+  }
+  return { apiKey: value, keyEnv: "" };
 }
 
 function protocolFromZcodeApiType(type = "") {
@@ -131,7 +159,7 @@ export function scanExistingConfigs({ home, env }) {
           }
           const baseUrl = provider.settings?.baseURL || provider.baseURL || provider.settings?.baseUrl;
           if (!baseUrl) continue;
-          const keyInfo = resolveKey(provider.settings?.apiKey || provider.apiKey, env);
+          const keyInfo = resolveKey(provider.settings?.apiKey || provider.apiKey);
           const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) =>
             rawFromOpencodeModel(modelKey, model || {}),
           );
@@ -161,7 +189,7 @@ export function scanExistingConfigs({ home, env }) {
           }
           const baseUrl = provider.options?.baseURL || provider.options?.baseUrl;
           if (!baseUrl) continue;
-          const keyInfo = resolveKey(provider.options?.apiKey || provider.apiKey, env);
+          const keyInfo = resolveKey(provider.options?.apiKey || provider.apiKey);
           const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) => ({
             id: model.id || modelKey,
             displayName: model.name || null,
@@ -211,7 +239,7 @@ export function scanExistingConfigs({ home, env }) {
       }
       const baseUrl = provider.options?.baseURL || provider.options?.baseUrl;
       if (!baseUrl) continue;
-      const keyInfo = resolveKey(provider.options?.apiKey, env);
+      const keyInfo = resolveKey(provider.options?.apiKey);
       const rawModels = Object.entries(provider.models || {}).map(([modelKey, model]) => {
         const entry = model && typeof model === "object" ? model : {};
         return {
@@ -255,7 +283,7 @@ export function scanExistingConfigs({ home, env }) {
           warnings.push(`Pi 提供商 ${key} 使用已不支持的 Gemini 协议，已跳过。`);
           continue;
         }
-        const keyInfo = resolveKey(provider.apiKey, env);
+        const keyInfo = resolveKey(provider.apiKey);
         const rawModels = (provider.models || []).filter((m) => m && m.id).map(rawFromPiModel);
         candidates.push(
           makeCandidate({
@@ -275,6 +303,45 @@ export function scanExistingConfigs({ home, env }) {
     }
   } catch (error) {
     warnings.push(`读取 Pi 配置失败：${error.message}`);
+  }
+
+  // -------- oh-my-pi（OMP 的 models.yml / models.yaml） --------
+  try {
+    const file = [paths.omp.models, paths.omp.modelsYaml].find((p) => existsSync(p));
+    if (file) {
+      const parsed = parseYaml(readOptional(file) || "", { label: file }).value || {};
+      const providers = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed.providers : null;
+      if (providers && typeof providers === "object" && !Array.isArray(providers)) {
+        for (const [key, provider] of Object.entries(providers)) {
+          if (!provider || typeof provider !== "object" || Array.isArray(provider) || !provider.baseUrl) continue;
+          const models = Array.isArray(provider.models) ? provider.models : [];
+          const modelApi = models.find((m) => m && typeof m === "object" && typeof m.api === "string" && m.api)?.api;
+          // 与 OMP 的 resolveProviderApi 一致：显式 api 优先，其次声明了 type 时按 openai-completions。
+          const protocol = protocolFromPiApi(provider.api || (provider.type ? "openai-completions" : modelApi));
+          if (!protocol) {
+            warnings.push(`Oh My Pi 提供商 ${key} 使用已不支持的 Gemini 协议，已跳过。`);
+            continue;
+          }
+          const rawModels = models.filter((m) => m && typeof m === "object" && m.id).map(rawFromOmpModel);
+          candidates.push(
+            makeCandidate({
+              source: "omp",
+              sourcePath: file,
+              providerKey: key,
+              label: key,
+              providerId: key,
+              protocol,
+              baseUrl: provider.baseUrl,
+              keyInfo: resolveOmpKey(provider.apiKey, env),
+              rawModels,
+              headers: provider.headers,
+            }),
+          );
+        }
+      }
+    }
+  } catch (error) {
+    warnings.push(`读取 Oh My Pi 配置失败：${error.message}`);
   }
 
   // -------- zcode（个人配置 provider_config.json 的 providerRules） --------
@@ -306,7 +373,7 @@ export function scanExistingConfigs({ home, env }) {
               providerId,
               protocol: protocolFromZcodeApiType(api.type),
               baseUrl: api.baseUrl,
-              keyInfo: resolveKey(access.apiKey, env),
+              keyInfo: resolveKey(access.apiKey),
               rawModels: modelIds.map((id) => ({ id, displayName: null })),
               headers: api.headers,
             }),

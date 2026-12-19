@@ -1,4 +1,4 @@
-import { ensureOpenAiBase, slugify, stripVersionSuffix } from "../util.mjs";
+import { ensureOpenAiBase, stripVersionSuffix } from "../util.mjs";
 
 export const PROTOCOLS = {
   "openai-chat": {
@@ -44,9 +44,23 @@ export function opencodeModelKey(id) {
   return String(id).replace(/[#\s]+/g, "-").trim() || "model";
 }
 
-export function profileName(providerId, modelId) {
-  const suffix = slugify(String(modelId).split("/").pop() || modelId, "model").slice(0, 40);
-  return `${providerId}-${suffix}`;
+/**
+ * Merge provider headers while dropping header names that ModelPort wrote on
+ * the previous apply and the user has since removed from the connection.
+ * Headers that were never managed by ModelPort are preserved.
+ */
+export function mergeHeaders(existingHeaders, currentHeaders, managedNames = []) {
+  const out = existingHeaders && typeof existingHeaders === "object" && !Array.isArray(existingHeaders)
+    ? { ...existingHeaders }
+    : {};
+  const managed = new Set((Array.isArray(managedNames) ? managedNames : []).map((name) => String(name).toLowerCase()));
+  if (managed.size) {
+    for (const name of Object.keys(out)) {
+      if (managed.has(name.toLowerCase())) delete out[name];
+    }
+  }
+  for (const [name, value] of Object.entries(currentHeaders || {})) out[name] = value;
+  return out;
 }
 
 export function targetBaseUrl(protocol, baseUrl) {
@@ -55,8 +69,9 @@ export function targetBaseUrl(protocol, baseUrl) {
 }
 
 /**
- * Apply the user's export limits. Exporters write the provider's contextWindow
- * as the combined window; only maxOutput is capped here.
+ * Apply the user's export limits. Both contextWindow and maxOutput are written
+ * as the effective values: a cap fills in missing metadata and clamps declared
+ * values that exceed it, while smaller provider values are preserved.
  */
 export function resolveModelLimits(model, limits = {}) {
   const context = Number(model.contextWindow);
@@ -64,6 +79,14 @@ export function resolveModelLimits(model, limits = {}) {
   // DSH（llm-pi-ai）要求容量是正整数；其他目标同样按 token 计数导出。
   const rawContext = Number.isFinite(context) && context > 0 ? Math.round(context) : null;
   const rawOutput = Number.isFinite(output) && output > 0 ? Math.round(output) : null;
+  const contextCap = Number(limits?.maxContext);
+  const hasContextCap = Number.isFinite(contextCap) && contextCap > 0;
+  const contextCapValue = hasContextCap ? Math.round(contextCap) : null;
+  const contextWindow = rawContext === null
+    ? contextCapValue
+    : hasContextCap
+      ? Math.min(rawContext, contextCapValue)
+      : rawContext;
   const cap = Number(limits?.maxOutput);
   const hasCap = Number.isFinite(cap) && cap > 0;
   const capValue = hasCap ? Math.round(cap) : null;
@@ -74,8 +97,10 @@ export function resolveModelLimits(model, limits = {}) {
       : rawOutput;
   return {
     rawContext,
+    contextWindow,
     rawOutput,
     maxOutput,
+    contextCapped: contextWindow !== null && rawContext !== null && contextWindow < rawContext,
     capped: maxOutput !== null && rawOutput !== null && maxOutput < rawOutput,
   };
 }
@@ -107,6 +132,4 @@ export function opencodeCapabilities(model) {
   return caps;
 }
 
-export function sortEntries(entries) {
-  return [...entries].sort((a, b) => a.providerId.localeCompare(b.providerId));
-}
+

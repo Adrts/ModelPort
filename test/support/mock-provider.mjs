@@ -108,9 +108,6 @@ export async function startMockProvider() {
             input_modalities: ["text", "image"],
             output_modalities: ["text"],
             effort: { supported_levels: ["low", "high", "max"], default_level: "high" },
-            api_capabilities: {
-              anthropic_messages: { system_prompt_update: "in-history", tool_update: "addition-only" },
-            },
           },
           {
             id: "ds-pro",
@@ -122,9 +119,6 @@ export async function startMockProvider() {
             input_modalities: ["text"],
             output_modalities: ["text"],
             effort: { supported_levels: ["low", "high", "max"], default_level: "high" },
-            api_capabilities: {
-              anthropic_messages: { system_prompt_update: "leading-only", tool_update: "leading-only" },
-            },
           },
         ],
       });

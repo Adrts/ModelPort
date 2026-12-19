@@ -54,10 +54,7 @@
  *           "config": {
  *             "properties": {
  *               "contextWindow": 128000,
- *               "inputFormat": { "supportsImage": true, "supportsVideo": false, "supportsPdf": false },
- *               "supportsJsonSchemaOutput": true,
- *               "supportsNativeWebSearch": true,
- *               "supportsMidConversationSystem": true
+ *               "inputFormat": { "supportsImage": true }
  *             },
  *             "optionSpecs": {
  *               "reasoningLevel": { "values": ["low", "high"], "map": "{\"reasoning_effort\": reasoningLevel}" },
@@ -109,12 +106,7 @@
  * - personalModelIds / modelOrder：本次选中的模型 ID，两者顺序一致。
  * - providerModelRules：按选中的模型写 contextWindow 与 maxOutputTokens.max；
  *   已有规则里的其他 Smart 配置字段原样保留。
- * - inputFormat：由提供商的 architecture.input_modalities 推导
- *   supportsImage / supportsVideo / supportsPdf；未声明的项不写。
- * - supportsJsonSchemaOutput / supportsNativeWebSearch：由 supported_parameters
- *   里的 structured_outputs / web_search_options 推导。
- * - supportsMidConversationSystem：提供商接口通常不声明，由 ModelPort 的手动
- *   能力开关或逐模型设置写入。
+ * - inputFormat：由提供商的图片输入能力推导 supportsImage；未声明时不写。
  * - reasoningLevel：仅在提供商返回 reasoning_efforts / reasoning_options 时写，
  *   map 按协议取 ZCode 内置写法；已有自定义 map 优先保留。
  * - manualProviderModelRules：原样保留；同一模型不能同时出现在两个列表，
@@ -127,7 +119,7 @@
  */
 import { parseJsonc } from "../util.mjs";
 import { targetMetadata } from "../targets.mjs";
-import { resolveModelLimits, targetBaseUrl, ZCODE_RESERVED_PROVIDER_ID } from "./shared.mjs";
+import { mergeHeaders, resolveModelLimits, targetBaseUrl, ZCODE_RESERVED_PROVIDER_ID } from "./shared.mjs";
 
 // ModelPort 协议 → ZCode 个人配置里的 config.api.type。
 const API_TYPE_BY_PROTOCOL = {
@@ -179,18 +171,17 @@ const REASONING_MAP_BY_PROTOCOL = {
   "anthropic": '{"output_config": {"effort": reasoningLevel}}',
 };
 
-/** 提供商声明的输入模态 → ZCode 的 inputFormat；未声明的项不写，保留 Smart 配置。 */
+/** 提供商声明的图片输入 → ZCode 的 inputFormat；未声明的项不写，保留 Smart 配置。 */
 function inputFormatOf(model) {
-  const inputs = Array.isArray(model.modalities?.input)
-    ? model.modalities.input.map((value) => String(value).toLowerCase())
-    : [];
   const format = {};
-  if (typeof model.vision === "boolean") format.supportsImage = model.vision;
-  else if (inputs.length) format.supportsImage = inputs.includes("image");
-  if (typeof model.video === "boolean") format.supportsVideo = model.video;
-  else if (inputs.length) format.supportsVideo = inputs.includes("video");
-  if (typeof model.pdf === "boolean") format.supportsPdf = model.pdf;
-  else if (inputs.length) format.supportsPdf = inputs.includes("pdf") || inputs.includes("file");
+  if (typeof model.vision === "boolean") {
+    format.supportsImage = model.vision;
+  } else {
+    const inputs = Array.isArray(model.modalities?.input)
+      ? model.modalities.input.map((value) => String(value).toLowerCase())
+      : [];
+    if (inputs.length) format.supportsImage = inputs.includes("image");
+  }
   return format;
 }
 
@@ -211,20 +202,19 @@ function buildModelRule(entry, model, limits, existingRule) {
   const config = { ...existingConfig };
 
   const properties = { ...asObject(existingConfig.properties) };
-  if (applied.rawContext !== null) properties.contextWindow = applied.rawContext;
+  delete properties.supportsMidConversationSystem;
+  // 这两个字段曾由旧版 ModelPort 写入；现在不再管理，导出时顺手清掉旧值。
+  delete properties.supportsJsonSchemaOutput;
+  delete properties.supportsNativeWebSearch;
+  if (applied.contextWindow !== null) properties.contextWindow = applied.contextWindow;
   const inputFormat = inputFormatOf(model);
-  if (Object.keys(inputFormat).length) {
-    properties.inputFormat = { ...asObject(properties.inputFormat), ...inputFormat };
-  }
-  if (typeof model.structuredOutput === "boolean") {
-    properties.supportsJsonSchemaOutput = model.structuredOutput;
-  }
-  if (typeof model.webSearch === "boolean") {
-    properties.supportsNativeWebSearch = model.webSearch;
-  }
-  if (typeof model.midConversationSystem === "boolean") {
-    properties.supportsMidConversationSystem = model.midConversationSystem;
-  }
+  const existingInputFormat = asObject(properties.inputFormat);
+  // 旧版 ModelPort 会写入视频/文件输入，现在只管理图片输入，导出时清掉这两个旧值。
+  delete existingInputFormat.supportsVideo;
+  delete existingInputFormat.supportsPdf;
+  const mergedInputFormat = { ...existingInputFormat, ...inputFormat };
+  if (Object.keys(mergedInputFormat).length) properties.inputFormat = mergedInputFormat;
+  else delete properties.inputFormat;
   if (Object.keys(properties).length) config.properties = properties;
   else delete config.properties;
 
@@ -251,12 +241,13 @@ function buildModelRule(entry, model, limits, existingRule) {
   else delete config.optionSpecs;
 
   if (!Object.keys(config).length) {
-    return { rule: null, remove: Boolean(existingRule), capped: false };
+    return { rule: null, remove: Boolean(existingRule), capped: false, contextCapped: false };
   }
   return {
     rule: { modelId: String(model.id), config, providerId: entry.providerId },
     remove: false,
     capped: applied.capped,
+    contextCapped: applied.contextCapped,
   };
 }
 
@@ -264,7 +255,7 @@ function buildModelRule(entry, model, limits, existingRule) {
  * 个人配置里该提供商的 providerRule。官方手册要求规则与 config 的字段集合严格对齐，
  * 多写一个未知键 ZCode 就会忽略整份个人配置，所以这里刻意不透传已有规则中的未知字段。
  */
-function buildRule(entry, options, warnings, existingRule) {
+function buildRule(entry, options, warnings, existingRule, managedHeaders = []) {
   const apiKey = options.keyMode === "none" || !entry.apiKey ? null : entry.apiKey;
   if (!apiKey) {
     warnings.add(
@@ -288,7 +279,7 @@ function buildRule(entry, options, warnings, existingRule) {
     type: API_TYPE_BY_PROTOCOL[entry.connection.protocol] ?? "openai-chat-completions",
     baseUrl: targetBaseUrl(entry.connection.protocol, entry.connection.baseUrl),
   };
-  const headers = { ...asObject(existingApi.headers), ...(entry.connection.headers || {}) };
+  const headers = mergeHeaders(existingApi.headers, entry.connection.headers, managedHeaders);
   if (Object.keys(headers).length) api.headers = headers;
   config.api = api;
 
@@ -393,6 +384,7 @@ export const zcodeAdapter = {
       }
     }
     let cappedCount = 0;
+    let contextCappedCount = 0;
 
     for (const entry of ctx.entries) {
       if (ZCODE_RESERVED_PROVIDER_ID.test(entry.providerId)) {
@@ -402,7 +394,13 @@ export const zcodeAdapter = {
         continue;
       }
       const index = rules.findIndex((rule) => asObject(rule).providerId === entry.providerId);
-      const rule = buildRule(entry, ctx.options, warnings, index >= 0 ? rules[index] : null);
+      const rule = buildRule(
+        entry,
+        ctx.options,
+        warnings,
+        index >= 0 ? rules[index] : null,
+        ctx.managedHeaders?.[entry.providerId],
+      );
       if (index >= 0) rules[index] = rule;
       else rules.push(rule);
       if (!order.includes(entry.providerId)) order.push(entry.providerId);
@@ -423,13 +421,14 @@ export const zcodeAdapter = {
           );
           continue;
         }
-        const { rule: modelRule, remove, capped } = buildModelRule(
+        const { rule: modelRule, remove, capped, contextCapped } = buildModelRule(
           entry,
           model,
           ctx.limits,
           ruleIndex >= 0 ? providerModelRules[ruleIndex] : null,
         );
         if (capped) cappedCount += 1;
+        if (contextCapped) contextCappedCount += 1;
         if (remove) {
           if (ruleIndex >= 0) providerModelRules.splice(ruleIndex, 1);
           continue;
@@ -440,6 +439,9 @@ export const zcodeAdapter = {
       }
     }
 
+    if (contextCappedCount) {
+      warnings.add(`已按最大上下文上限 ${ctx.limits?.maxContext} 截断 ${contextCappedCount} 个模型的 contextWindow。`);
+    }
     if (cappedCount) {
       warnings.add(`已按最大输出上限 ${ctx.limits?.maxOutput} 截断 ${cappedCount} 个模型的 maxOutputTokens.max。`);
     }

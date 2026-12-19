@@ -85,6 +85,7 @@ import { parseJsonc } from "../util.mjs";
 import {
   PROTOCOLS,
   formattedCost,
+  mergeHeaders,
   opencodeCapabilities,
   opencodeModelKey,
   resolveModelLimits,
@@ -99,7 +100,7 @@ function choosePath(ctx) {
   return candidates.json;
 }
 
-function buildProvider(entry, options, includeCosts, limits, warnings) {
+function buildProvider(entry, options, includeCosts, limits, warnings, managedHeaders = []) {
   const protocol = PROTOCOLS[entry.connection.protocol];
   const existing = entry.existingProvider || {};
   const settings = { ...(existing.settings || {}) };
@@ -119,27 +120,27 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
     package: protocol.opencodePackage,
     settings,
   };
-  if (Object.keys(entry.connection.headers || {}).length) {
-    provider.headers = { ...(existing.headers || {}), ...entry.connection.headers };
-  }
+  const headers = mergeHeaders(existing.headers, entry.connection.headers, managedHeaders);
+  if (Object.keys(headers).length) provider.headers = headers;
+  else delete provider.headers;
   if (options.keyMode === "env") {
     const env = new Set(Array.isArray(existing.env) ? existing.env : []);
     env.add(entry.envVar);
     provider.env = [...env];
   }
-  const models = { ...(existing.models || {}) };
+  const models = {};
   let cappedCount = 0;
+  let contextCappedCount = 0;
   for (const model of entry.models) {
     const key = opencodeModelKey(model.id);
-    const prev = models[key] || {};
     const applied = resolveModelLimits(model, limits);
     if (applied.capped) cappedCount += 1;
+    if (applied.contextCapped) contextCappedCount += 1;
     const next = {
-      ...prev,
       modelID: model.id,
       name: model.displayName,
       limit: {
-        ...(applied.rawContext !== null ? { context: applied.rawContext } : {}),
+        ...(applied.contextWindow !== null ? { context: applied.contextWindow } : {}),
         ...(applied.maxOutput !== null ? { output: applied.maxOutput } : {}),
       },
       capabilities: opencodeCapabilities(model),
@@ -153,9 +154,14 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
     }
     models[key] = next;
   }
+  if (contextCappedCount) {
+    warnings.add(
+      `已按最大上下文上限 ${limits?.maxContext} 截断 ${contextCappedCount} 个模型的 limit.context。`,
+    );
+  }
   if (cappedCount) {
     warnings.add(
-      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型；limit.context 写提供商原值，limit.output 写有效输出。`,
+      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型的 limit.output。`,
     );
   }
   provider.models = models;
@@ -205,7 +211,14 @@ export const opencodeAdapter = {
 
     for (const entry of ctx.entries) {
       entry.existingProvider = doc.providers[entry.providerId] || {};
-      doc.providers[entry.providerId] = buildProvider(entry, ctx.options, ctx.includeCosts, ctx.limits, warnings);
+      doc.providers[entry.providerId] = buildProvider(
+        entry,
+        ctx.options,
+        ctx.includeCosts,
+        ctx.limits,
+        warnings,
+        ctx.managedHeaders?.[entry.providerId],
+      );
     }
 
     const ordered = { $schema: doc.$schema, ...doc };

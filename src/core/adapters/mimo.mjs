@@ -74,6 +74,7 @@ import { targetMetadata } from "../targets.mjs";
 import { parseJsonc } from "../util.mjs";
 import {
   formattedCost,
+  mergeHeaders,
   opencodeModelKey,
   resolveModelLimits,
   targetBaseUrl,
@@ -103,7 +104,7 @@ function mimoBaseUrl(protocol, baseUrl) {
   return /\/v1$/i.test(clean) ? clean : `${clean}/v1`;
 }
 
-function buildProvider(entry, options, includeCosts, limits, warnings) {
+function buildProvider(entry, options, includeCosts, limits, warnings, managedHeaders = []) {
   const existing = entry.existingProvider || {};
   const settings = { ...(existing.options || {}) };
   settings.baseURL = mimoBaseUrl(entry.connection.protocol, entry.connection.baseUrl);
@@ -116,9 +117,9 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
     settings.apiKey = entry.apiKey;
     warnings.add("API Key 会以明文写入 mimocode.json，请勿把该文件提交到公开仓库。");
   }
-  if (Object.keys(entry.connection.headers || {}).length) {
-    settings.headers = { ...(existing.options?.headers || {}), ...entry.connection.headers };
-  }
+  const headers = mergeHeaders(existing.options?.headers, entry.connection.headers, managedHeaders);
+  if (Object.keys(headers).length) settings.headers = headers;
+  else delete settings.headers;
   const provider = {
     ...existing,
     name: entry.connection.label,
@@ -127,16 +128,18 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
   };
   const models = {};
   let cappedCount = 0;
+  let contextCappedCount = 0;
   for (const model of entry.models) {
     const key = opencodeModelKey(model.id);
     const prev = models[key] || {};
     const applied = resolveModelLimits(model, limits);
     if (applied.capped) cappedCount += 1;
+    if (applied.contextCapped) contextCappedCount += 1;
     const next = {
       ...prev,
       name: model.displayName,
       limit: {
-        ...(applied.rawContext !== null ? { context: applied.rawContext } : {}),
+        ...(applied.contextWindow !== null ? { context: applied.contextWindow } : {}),
         ...(applied.maxOutput !== null ? { output: applied.maxOutput } : {}),
       },
       ...(typeof model.tools === "boolean" ? { tool_call: model.tools } : {}),
@@ -156,9 +159,14 @@ function buildProvider(entry, options, includeCosts, limits, warnings) {
     }
     models[key] = next;
   }
+  if (contextCappedCount) {
+    warnings.add(
+      `已按最大上下文上限 ${limits?.maxContext} 截断 ${contextCappedCount} 个模型的 limit.context。`,
+    );
+  }
   if (cappedCount) {
     warnings.add(
-      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型；limit.context 写提供商原值，limit.output 写有效输出。`,
+      `已按最大输出上限 ${limits?.maxOutput} 截断 ${cappedCount} 个模型的 limit.output。`,
     );
   }
   provider.models = models;
@@ -208,7 +216,14 @@ export const mimoAdapter = {
 
     for (const entry of ctx.entries) {
       entry.existingProvider = doc.provider[entry.providerId] || {};
-      doc.provider[entry.providerId] = buildProvider(entry, ctx.options, ctx.includeCosts, ctx.limits, warnings);
+      doc.provider[entry.providerId] = buildProvider(
+        entry,
+        ctx.options,
+        ctx.includeCosts,
+        ctx.limits,
+        warnings,
+        ctx.managedHeaders?.[entry.providerId],
+      );
     }
 
     const content = `${JSON.stringify({ $schema: doc.$schema, ...doc }, null, 2)}\n`;
