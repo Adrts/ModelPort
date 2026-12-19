@@ -48,6 +48,9 @@
         "pi": {
           "$ref": "#/$defs/agentOptions"
         },
+        "omp": {
+          "$ref": "#/$defs/agentOptions"
+        },
         "zcode": {
           "$ref": "#/$defs/agentOptions"
         },
@@ -81,6 +84,10 @@
           "type": "string",
           "description": "OpenAI 类协议通常以 /v1 结尾；Anthropic 填主机根路径（不要 /v1）。"
         },
+        "discoverPath": {
+          "type": "string",
+          "description": "可选。自定义模型发现路径，可以是 / 开头的相对路径或完整 URL。"
+        },
         "apiKeyEnv": {
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
@@ -93,12 +100,31 @@
           },
           "description": "可选的自定义请求头。"
         },
-        "discoveredAt": {
-          "type": "string",
-          "description": "最近一次从提供商发现模型的时间（ISO 8601）。"
-        },
         "models": {
           "type": "array",
+          "items": {
+            "$ref": "#/$defs/model"
+          }
+        },
+        "overrides": {
+          "type": "object",
+          "description": "逐模型的手动覆盖项，键为模型 ID；models 中保留生效值，baseModels 保留覆盖前原值。",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "displayName": { "type": "string" },
+              "contextWindow": { "type": ["integer", "null"] },
+              "maxOutput": { "type": ["integer", "null"] },
+              "vision": { "type": "boolean" },
+              "reasoning": { "type": "boolean" },
+              "tools": { "type": "boolean" }
+            }
+          }
+        },
+        "baseModels": {
+          "type": "array",
+          "description": "被手动覆盖的模型在覆盖前的原始元数据，用于“恢复自动”。",
           "items": {
             "$ref": "#/$defs/model"
           }
@@ -130,59 +156,27 @@
           "maximum": 20000000,
           "description": "最大输出 tokens；提供商未声明时省略。"
         },
-        "capabilities": {
-          "type": "object",
-          "description": "提供商声明或用户覆盖的能力；未知项省略。",
-          "additionalProperties": false,
-          "properties": {
-            "vision": {
-              "type": "boolean",
-              "description": "是否接受图片输入。"
-            },
-            "video": {
-              "type": "boolean",
-              "description": "是否接受视频输入。"
-            },
-            "pdf": {
-              "type": "boolean",
-              "description": "是否直接接受 PDF/文件输入。"
-            },
-            "reasoning": {
-              "type": "boolean",
-              "description": "是否支持推理/思考。"
-            },
-            "tools": {
-              "type": "boolean",
-              "description": "是否支持工具调用。"
-            },
-            "structuredOutput": {
-              "type": "boolean",
-              "description": "是否支持 JSON Schema 结构化输出。"
-            },
-            "webSearch": {
-              "type": "boolean",
-              "description": "是否支持原生联网搜索。"
-            },
-            "midConversationSystem": {
-              "type": "boolean",
-              "description": "是否支持对话中途插入系统消息；提供商通常不声明，一般由手动设置。"
-            }
-          }
+        "vision": {
+          "type": "boolean",
+          "description": "是否接受图片输入；提供商未声明时省略。"
         },
-        "modalities": {
-          "type": "object",
-          "description": "提供商声明的输入/输出模态（text、image、video、file 等）；未知时省略。",
-          "additionalProperties": false,
-          "properties": {
-            "input": {
-              "type": "array",
-              "items": { "type": "string" }
-            },
-            "output": {
-              "type": "array",
-              "items": { "type": "string" }
-            }
-          }
+        "reasoning": {
+          "type": "boolean",
+          "description": "是否支持推理/思考；提供商未声明时省略。"
+        },
+        "tools": {
+          "type": "boolean",
+          "description": "是否支持工具调用；提供商未声明时省略。"
+        },
+        "input": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "输入模态（text、image、video、file 等）；未知时省略。"
+        },
+        "output": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "输出模态（text、image 等）；未知时省略。"
         },
         "reasoningEfforts": {
           "type": "array",
@@ -190,46 +184,25 @@
             "type": "string"
           },
           "description": "可选的推理强度枚举；未知时省略。"
-        },
-        "nativeVision": {
-          "type": "boolean",
-          "description": "提供商是否原生声明多模态；用于区分“用户手动关闭”与“未声明”。"
-        },
-        "provenance": {
-          "type": "object",
-          "description": "非提供商来源标记；未列出的字段视为 provider。",
-          "additionalProperties": false,
-          "properties": {
-            "contextWindow": { "type": "string", "enum": ["provider", "manual", "config"] },
-            "maxOutput": { "type": "string", "enum": ["provider", "manual", "config"] },
-            "capabilities": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "vision": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "video": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "pdf": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "reasoning": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "tools": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "structuredOutput": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "webSearch": { "type": "string", "enum": ["provider", "manual", "config"] },
-                "midConversationSystem": { "type": "string", "enum": ["provider", "manual", "config"] }
-              }
-            }
-          }
         }
       }
     },
     "limits": {
       "type": "object",
       "additionalProperties": false,
-      "description": "导出时的统一限制：输出上限，以及上下文字段按最大输入还是上下文窗口写出。",
+      "description": "导出时的统一限制：输出上限、上下文上限，以及上下文字段按最大输入还是上下文窗口写出。",
       "properties": {
         "maxOutput": {
           "type": "integer",
           "minimum": 0,
           "maximum": 20000000,
           "description": "所有模型的最大输出上限（tokens）；0 表示不限制。模型未声明输出时按此上限写入，自身输出更小时保留自身值。"
+        },
+        "maxContext": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20000000,
+          "description": "所有模型的最大上下文上限（tokens，输入+输出总窗口）；0 表示不限制。模型未声明上下文时按此上限写入，自身上下文更小时保留自身值。"
         },
         "contextMode": {
           "type": "string",

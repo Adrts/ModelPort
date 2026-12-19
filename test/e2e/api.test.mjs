@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { startMockProvider } from "../support/mock-provider.mjs";
+import { parseYaml } from "../../src/core/yaml.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tempRoot = path.join(root, ".tmp", `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -13,19 +14,23 @@ const home = path.join(tempRoot, "home");
 const dataDir = path.join(tempRoot, "data");
 let mock;
 let app;
-let token;
 
-async function request(pathname, { method = "GET", body, auth = true } = {}) {
-  const headers = { accept: "application/json" };
-  if (auth) headers["x-amc-token"] = token;
-  if (body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(`${app.url}${pathname}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => null);
-  return { status: response.status, payload };
+async function request(pathname, { method = "GET", body } = {}) {
+  try {
+    const result = await app.dispatch(method, pathname, body === undefined ? {} : body);
+    const payload = result.payload === undefined ? null : JSON.parse(JSON.stringify(result.payload));
+    return { status: result.status, payload };
+  } catch (error) {
+    const status = Number(error?.status) || 500;
+    const payload = {
+      error: {
+        message: error?.message || "服务器内部错误",
+        code: error?.code || "internal_error",
+        ...(error?.details ? { details: error.details } : {}),
+      },
+    };
+    return { status, payload };
+  }
 }
 
 async function createConnection(body) {
@@ -53,23 +58,26 @@ before(async () => {
   process.env.DSH_PROFILE_DIR = path.join(home, ".dsh", "profiles", "desktop");
   // ZCode 桌面端会向子进程注入该变量；测试里必须指向临时 home，避免读到真实配置。
   process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = path.join(home, ".zcode", "v2", "provider_config.json");
-  const { startServer } = await import("../../src/server/app.mjs");
-  app = await startServer({ port: 39000 + Math.floor(Math.random() * 1500), open: false });
-  token = app.token;
+  // OMP 沿用 Pi 的环境变量名；显式固定到临时 home，避免读到宿主机真实配置。
+  process.env.PI_CONFIG_DIR = ".omp";
+  delete process.env.PI_CODING_AGENT_DIR;
+  delete process.env.OMP_PROFILE;
+  delete process.env.PI_PROFILE;
+  const { createCore } = await import("../../src/server/app.mjs");
+  app = await createCore();
 });
 
 after(async () => {
-  await app?.close();
   await mock?.close();
   await rm(tempRoot, { recursive: true, force: true });
 });
 
-test("bootstrap exposes five targets and provider-only metadata", async () => {
+test("bootstrap exposes six targets and provider-only metadata", async () => {
   const { status, payload } = await request("/api/state");
   assert.equal(status, 200);
   assert.equal(payload.app.name, "ModelPort");
-  assert.equal(payload.targets.length, 5);
-  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "opencode", "pi", "zcode"]);
+  assert.equal(payload.targets.length, 6);
+  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "omp", "opencode", "pi", "zcode"]);
   const dsh = payload.targets.find((t) => t.id === "dsh");
   assert.deepEqual(dsh.defaults, { enabled: true, keyMode: "env", configPath: "" });
   assert.deepEqual(dsh.keyModes, ["env", "none"]);
@@ -80,6 +88,15 @@ test("bootstrap exposes five targets and provider-only metadata", async () => {
   assert.equal(mimo.mark, "MiMo");
   assert.ok(mimo.compatibleProtocols.includes("anthropic"));
   assert.ok(mimo.path.includes("mimocode") && /mimocode\.jsonc?$/.test(mimo.path));
+  const omp = payload.targets.find((t) => t.id === "omp");
+  assert.deepEqual(omp.defaults, { enabled: true, keyMode: "literal", configPath: "" });
+  assert.deepEqual(omp.keyModes, ["literal", "env", "none"]);
+  assert.equal(omp.mark, "OMP");
+  assert.equal(omp.keyModeLabels.env, "写入环境变量名");
+  assert.ok(omp.name.includes("Oh My Pi"));
+  assert.ok(omp.path.endsWith(path.join(".omp", "agent", "models.yml")));
+  assert.equal(omp.exists, false);
+  assert.ok(omp.compatibleProtocols.includes("anthropic") && omp.compatibleProtocols.includes("openai-responses"));
   const zcode = payload.targets.find((t) => t.id === "zcode");
   assert.deepEqual(zcode.defaults, { enabled: true, keyMode: "literal", configPath: "" });
   assert.deepEqual(zcode.keyModes, ["literal", "none"]);
@@ -91,8 +108,9 @@ test("bootstrap exposes five targets and provider-only metadata", async () => {
   assert.ok(payload.protocols.every((p) => p.short && p.hint));
   assert.equal(payload.catalog, undefined);
   assert.ok(payload.app.home.endsWith("home"));
-  const unauth = await request("/api/state", { auth: false });
-  assert.equal(unauth.status, 401);
+  const unknown = await request("/api/unknown");
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.payload.error.code, "not_found");
 });
 
 test("discovers OpenAI-compatible models and keeps provider values as-is", async () => {
@@ -116,7 +134,6 @@ test("discovers OpenAI-compatible models and keeps provider values as-is", async
   assert.equal(vision.contextWindow, 200000);
   assert.equal(vision.maxOutput, 32000);
   assert.equal(vision.vision, true);
-  assert.equal(vision.nativeVision, true);
   assert.equal(vision.reasoning, true);
   assert.equal(vision.tools, true);
   assert.equal(vision.sources.contextWindow, "provider");
@@ -189,7 +206,6 @@ test("vision toggle persists and is exported", async () => {
   assert.equal(updated.status, 200, JSON.stringify(updated.payload));
   const model = updated.payload.connection.models.find((m) => m.id === "mock-text-1");
   assert.equal(model.vision, true);
-  assert.equal(model.nativeVision, null);
   assert.equal(model.sources.vision, "manual");
 
   const planResult = await plan({
@@ -393,6 +409,369 @@ test("import scan reads MiMo Code providers without exposing keys", async () => 
   assert.equal(imported.payload.imported[0].modelCount, 1);
 });
 
+test("builds Oh My Pi models.yml and preserves unrelated settings", async () => {
+  const connection = await createConnection({
+    label: "Mock OMP",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_OMP_API_KEY",
+    headers: { "X-Team": "infra" },
+  });
+  await discover(connection);
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    `# user comment should warn when dropped
+modelRoles:
+  default: old/model
+providers:
+  ${connection.label}:
+    baseUrl: https://stale.example/v1
+    api: openai-completions
+    customProviderField: keep-me
+    headers:
+      X-Existing: keep
+    models:
+      - id: stale-model
+  old-provider:
+    baseUrl: https://old.example/v1
+    api: openai-completions
+    models:
+      - id: old-model
+fallbackImageCountBudget: 7
+providerIcons:
+  ${connection.providerId}: provider:openai
+`,
+    "utf8",
+  );
+  const selections = [{ connectionId: connection.id, modelIds: ["mock-vision-1", "mock-text-1"] }];
+  const planResult = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(planResult.status, 200, JSON.stringify(planResult.payload));
+  const ompFile = planResult.payload.plan.files.find((f) => f.targetId === "omp");
+  assert.ok(ompFile, JSON.stringify(planResult.payload));
+  assert.equal(ompFile.path, file);
+  assert.equal(ompFile.format, "yaml");
+  assert.equal(ompFile.status, "update");
+  assert.ok(!ompFile.contentMasked.includes("test-key"));
+  assert.ok(ompFile.contentMasked.includes("••••••••••••"));
+  assert.ok(ompFile.warnings.some((w) => w.includes("注释")), JSON.stringify(ompFile.warnings));
+  assert.ok(ompFile.warnings.some((w) => w.includes("明文")), JSON.stringify(ompFile.warnings));
+  assert.match(ompFile.contentMasked, /api: openai-completions/);
+  assert.match(ompFile.contentMasked, /supportsTools: true/);
+  assert.match(ompFile.contentMasked, /contextWindow: 200000/);
+  assert.match(ompFile.contentMasked, /maxTokens: 32000/);
+  const doc = parseYaml(ompFile.contentMasked.replaceAll("••••••••••••", "test-key"), {
+    label: file,
+  }).value;
+  assert.equal(doc.modelRoles.default, "old/model");
+  assert.equal(doc.fallbackImageCountBudget, 7);
+  assert.equal(doc.providerIcons[connection.providerId], "provider:openai");
+  assert.deepEqual(Object.keys(doc.providers), ["Mock OMP"]);
+  assert.equal(connection.label, "Mock OMP");
+  const provider = doc.providers["Mock OMP"];
+  assert.equal(provider.baseUrl, `${mock.url}/v1`);
+  assert.equal(provider.api, "openai-completions");
+  assert.equal(provider.apiKey, "test-key");
+  assert.equal(provider.customProviderField, "keep-me");
+  assert.deepEqual(provider.headers, { "X-Existing": "keep", "X-Team": "infra" });
+  assert.deepEqual(provider.models.map((m) => m.id).sort(), ["mock-text-1", "mock-vision-1"]);
+  const vision = provider.models.find((m) => m.id === "mock-vision-1");
+  assert.equal(vision.name, "Mock Vision One");
+  assert.equal(vision.reasoning, true);
+  assert.deepEqual(vision.input, ["text", "image"]);
+  assert.equal(vision.supportsTools, true);
+  assert.equal(vision.contextWindow, 200000);
+  assert.equal(vision.maxTokens, 32000);
+  const text = provider.models.find((m) => m.id === "mock-text-1");
+  assert.equal("input" in text, false);
+  assert.equal("reasoning" in text, false);
+  assert.equal(text.supportsTools, true);
+  assert.equal(text.contextWindow, 128000);
+  assert.equal(text.maxTokens, 16384);
+
+  const apply = await request("/api/apply", { method: "POST", body: { planId: planResult.payload.plan.id, backup: true } });
+  assert.equal(apply.status, 200, JSON.stringify(apply.payload));
+  const written = await readFile(file, "utf8");
+  assert.doesNotMatch(written, /old-provider|old-model|stale-model|user comment/);
+  const saved = parseYaml(written, { label: file }).value;
+  assert.equal(saved.modelRoles.default, "old/model");
+  assert.equal(saved.providers["Mock OMP"].apiKey, "test-key");
+  await assert.rejects(readFile(path.join(home, ".omp", "agent", "config.yml"), "utf8"), /ENOENT/);
+
+  const replan = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(replan.status, 200, JSON.stringify(replan.payload));
+  const again = replan.payload.plan.files.find((f) => f.targetId === "omp");
+  assert.equal(again.status, "unchanged");
+});
+
+test("maps Oh My Pi protocols and key modes without leaking secrets", async () => {
+  const envConnection = await createConnection({
+    label: "OMP Env",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    keyEnv: "MOCK_OMP_ENV_KEY",
+  });
+  await discover(envConnection);
+  const claude = await createConnection({
+    label: "OMP Claude",
+    protocol: "anthropic",
+    baseUrl: `${mock.url}/anthropic`,
+    apiKey: "anthropic-key",
+    keyEnv: "MOCK_OMP_CLAUDE_KEY",
+  });
+  await discover(claude);
+  const responses = await createConnection({
+    label: "OMP Responses",
+    protocol: "openai-responses",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+  });
+  await discover(responses);
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  const selections = [
+    { connectionId: envConnection.id, modelIds: ["mock-text-1"] },
+    { connectionId: claude.id, modelIds: ["mock-claude-3-5-sonnet"] },
+    { connectionId: responses.id, modelIds: ["mock-vision-1"] },
+  ];
+
+  const envPlan = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "env" } }],
+  });
+  assert.equal(envPlan.status, 200, JSON.stringify(envPlan.payload));
+  const envFile = envPlan.payload.plan.files.find((f) => f.targetId === "omp");
+  for (const secret of ["test-key", "anthropic-key"]) {
+    assert.ok(!envFile.contentMasked.includes(secret), secret);
+  }
+  const envDoc = parseYaml(envFile.contentMasked, { label: file }).value;
+  assert.deepEqual(Object.keys(envDoc.providers).sort(), ["OMP Claude", "OMP Env", "OMP Responses"]);
+  const envProvider = envDoc.providers["OMP Env"];
+  assert.equal(envProvider.apiKey, "MOCK_OMP_ENV_KEY");
+  assert.equal(envProvider.api, "openai-completions");
+  const claudeProvider = envDoc.providers["OMP Claude"];
+  assert.equal(claudeProvider.apiKey, "MOCK_OMP_CLAUDE_KEY");
+  assert.equal(claudeProvider.api, "anthropic-messages");
+  assert.equal(claudeProvider.auth, "apiKey");
+  assert.equal(claudeProvider.baseUrl, `${mock.url}/anthropic`);
+  const responsesProvider = envDoc.providers["OMP Responses"];
+  assert.equal(responsesProvider.apiKey, "OMP_RESPONSES_API_KEY");
+  assert.equal(responsesProvider.api, "openai-responses");
+  assert.ok(
+    envFile.warnings.some((w) => w.includes("MOCK_OMP_ENV_KEY") && w.includes("启动 OMP 前")),
+    JSON.stringify(envFile.warnings),
+  );
+  assert.ok(
+    envFile.warnings.some((w) => w.includes("OMP_RESPONSES_API_KEY") && w.includes("启动 OMP 前")),
+    JSON.stringify(envFile.warnings),
+  );
+
+  await writeFile(
+    file,
+    `providers:
+  ${envConnection.label}:
+    baseUrl: https://stale.example/v1
+    api: openai-completions
+    apiKey: OLD_LITERAL_KEY
+    auth: oauth
+    models:
+      - id: stale-model
+`,
+    "utf8",
+  );
+  const nonePlan = await plan({
+    selections,
+    targets: [{ id: "omp", enabled: true, options: { keyMode: "none" } }],
+  });
+  assert.equal(nonePlan.status, 200, JSON.stringify(nonePlan.payload));
+  const noneFile = nonePlan.payload.plan.files.find((f) => f.targetId === "omp");
+  for (const secret of ["test-key", "anthropic-key", "OLD_LITERAL_KEY"]) {
+    assert.ok(!noneFile.contentMasked.includes(secret), secret);
+  }
+  const noneDoc = parseYaml(noneFile.contentMasked, { label: file }).value;
+  assert.equal(noneDoc.providers["OMP Env"].auth, "oauth");
+  assert.equal("apiKey" in noneDoc.providers["OMP Env"], false);
+  assert.equal(noneDoc.providers["OMP Claude"].auth, "none");
+  assert.equal(noneDoc.providers["OMP Responses"].auth, "none");
+  assert.equal("apiKey" in noneDoc.providers["OMP Responses"], false);
+  assert.ok(noneFile.warnings.some((w) => w.includes("未写入 API Key")), JSON.stringify(noneFile.warnings));
+});
+
+test("refuses to rewrite Oh My Pi YAML with anchors or tags", async () => {
+  const connection = globalThis.openaiConnection;
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  const anchored = `providers:
+  mock-provider: &base
+    baseUrl: https://anchor.example/v1
+    api: openai-completions
+    models: []
+  other-provider: *base
+`;
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, anchored, "utf8");
+  try {
+    const result = await plan({
+      selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }],
+      targets: [
+        { id: "opencode", enabled: true, options: { keyMode: "none" } },
+        { id: "omp", enabled: true, options: { keyMode: "none" } },
+      ],
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.payload));
+    const target = result.payload.plan.targets.find((t) => t.id === "omp");
+    assert.equal(target.ok, false);
+    assert.match(target.error, /锚点|别名|标签/);
+    assert.equal(result.payload.plan.files.some((f) => f.targetId === "omp"), false);
+    assert.equal(await readFile(file, "utf8"), anchored);
+  } finally {
+    await rm(file, { force: true });
+  }
+});
+
+test("writes back to an existing Oh My Pi models.yaml", async () => {
+  const connection = globalThis.openaiConnection;
+  const dir = path.join(home, ".omp", "agent");
+  const yml = path.join(dir, "models.yml");
+  const yaml = path.join(dir, "models.yaml");
+  await mkdir(dir, { recursive: true });
+  await rm(yml, { force: true });
+  await writeFile(yaml, "providers: {}\n", "utf8");
+  try {
+    const result = await plan({
+      selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }],
+      targets: [{ id: "omp", enabled: true, options: { keyMode: "none" } }],
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.payload));
+    const file = result.payload.plan.files.find((f) => f.targetId === "omp");
+    assert.equal(file.path, yaml);
+    const state = await request("/api/state");
+    const omp = state.payload.targets.find((t) => t.id === "omp");
+    assert.equal(omp.path, yaml);
+    assert.equal(omp.exists, true);
+  } finally {
+    await rm(yaml, { force: true });
+  }
+});
+
+test("import scan reads Oh My Pi models.yml without exposing keys", async () => {
+  const file = path.join(home, ".omp", "agent", "models.yml");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    `providers:
+  omp-import-literal:
+    baseUrl: https://omp-import.example/v1
+    api: openai-completions
+    apiKey: omp-import-literal-secret
+    headers:
+      X-OMP: imported
+    models:
+      - id: omp-model-a
+        name: OMP Model A
+        reasoning: true
+        input: [text, image]
+        supportsTools: true
+        contextWindow: 64000
+        maxTokens: 4096
+  omp-import-env:
+    baseUrl: https://omp-env.example/v1
+    api: anthropic-messages
+    apiKey: OMP_IMPORT_ENV_KEY
+    models:
+      - id: omp-model-b
+  omp-import-command:
+    baseUrl: https://omp-command.example/v1
+    api: openai-responses
+    apiKey: "!echo no-such-command"
+    models:
+      - id: omp-model-c
+  omp-import-gemini:
+    baseUrl: https://gemini.example
+    api: google-generative-ai
+    models:
+      - id: gemini-model
+  OMP-Import-MixedCase:
+    baseUrl: https://omp-mixed.example/v1
+    api: openai-responses
+    apiKey: omp-mixed-secret
+    models:
+      - id: omp-model-d
+`,
+    "utf8",
+  );
+  process.env.OMP_IMPORT_ENV_KEY = "omp-env-secret-value";
+  try {
+    const { status, payload } = await request("/api/import/scan");
+    assert.equal(status, 200, JSON.stringify(payload));
+    const serialized = JSON.stringify(payload);
+    for (const secret of ["omp-import-literal-secret", "omp-env-secret-value", "omp-mixed-secret"]) {
+      assert.equal(serialized.includes(secret), false, secret);
+    }
+    assert.ok(
+      payload.warnings.some((w) => w.includes("Oh My Pi") && w.includes("Gemini")),
+      JSON.stringify(payload.warnings),
+    );
+    const ompCandidates = payload.candidates.filter((c) => c.source === "omp");
+    const literal = ompCandidates.find((c) => c.providerId === "omp-import-literal");
+    assert.ok(literal, JSON.stringify(payload.candidates));
+    assert.equal(literal.protocol, "openai-chat");
+    assert.equal(literal.label, "omp-import-literal");
+    assert.equal(literal.hasKey, true);
+    assert.equal(literal.keyHint, "omp-…cret");
+    assert.ok(!("apiKey" in literal));
+    assert.equal(literal.models[0].contextWindow, 64000);
+    assert.equal(literal.models[0].maxOutput, 4096);
+    assert.equal(literal.models[0].vision, true);
+    assert.equal(literal.models[0].reasoning, true);
+    assert.equal(literal.models[0].tools, true);
+    const envCandidate = ompCandidates.find((c) => c.providerId === "omp-import-env");
+    assert.ok(envCandidate, JSON.stringify(payload.candidates));
+    assert.equal(envCandidate.protocol, "anthropic");
+    assert.equal(envCandidate.keyEnv, "OMP_IMPORT_ENV_KEY");
+    assert.equal(envCandidate.hasKey, true);
+    assert.equal(envCandidate.keyHint, "$OMP_IMPORT_ENV_KEY");
+    const commandCandidate = ompCandidates.find((c) => c.providerId === "omp-import-command");
+    assert.ok(commandCandidate, JSON.stringify(payload.candidates));
+    assert.equal(commandCandidate.protocol, "openai-responses");
+    assert.equal(commandCandidate.hasKey, false);
+    assert.equal(commandCandidate.keyEnv, "");
+    assert.equal(ompCandidates.some((c) => c.providerId === "omp-import-gemini"), false);
+    const mixedCandidate = ompCandidates.find((c) => c.providerId === "OMP-Import-MixedCase");
+    assert.ok(mixedCandidate, JSON.stringify(payload.candidates));
+    assert.equal(mixedCandidate.label, "OMP-Import-MixedCase");
+    assert.equal(mixedCandidate.protocol, "openai-responses");
+
+    const imported = await request("/api/import", {
+      method: "POST",
+      body: { ids: [literal.id, envCandidate.id, mixedCandidate.id] },
+    });
+    assert.equal(imported.status, 200, JSON.stringify(imported.payload));
+    assert.equal(imported.payload.imported.length, 3);
+    const importedLiteral = imported.payload.imported.find((c) => c.providerId === "omp-import-literal");
+    assert.equal(importedLiteral.label, "omp-import-literal");
+    assert.equal(importedLiteral.hasKey, true);
+    assert.equal(importedLiteral.modelCount, 1);
+    assert.deepEqual(importedLiteral.headers, { "X-OMP": "imported" });
+    const importedMixed = imported.payload.imported.find((c) => c.providerId === "omp-import-mixedcase");
+    assert.equal(importedMixed.label, "OMP-Import-MixedCase");
+    const importedEnv = imported.payload.imported.find((c) => c.providerId === "omp-import-env");
+    assert.equal(importedEnv.keyEnv, "OMP_IMPORT_ENV_KEY");
+    assert.equal(importedEnv.keyHint, "$OMP_IMPORT_ENV_KEY");
+    const vault = JSON.parse(await readFile(path.join(dataDir, "credentials.json"), "utf8"));
+    assert.equal(vault.keys[importedEnv.id], undefined);
+  } finally {
+    delete process.env.OMP_IMPORT_ENV_KEY;
+  }
+});
+
 test("writes and merges ZCode provider_config.json without touching other rules", async () => {
   const connection = globalThis.openaiConnection;
   const file = path.join(home, ".zcode", "v2", "provider_config.json");
@@ -438,7 +817,7 @@ test("writes and merges ZCode provider_config.json without touching other rules"
             config: {
               properties: {
                 contextWindow: 200000,
-                inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+                inputFormat: { supportsImage: true },
               },
               optionSpecs: { maxOutputTokens: { max: 32000 } },
             },
@@ -531,7 +910,7 @@ test("writes and merges ZCode provider_config.json without touching other rules"
   const retunedModelRule = retunedDoc.config.modelConfigRules.providerModelRules.find((r) => r.providerId === "mock-provider");
   assert.deepEqual(retunedModelRule.config.properties, {
     contextWindow: 200000,
-    inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+    inputFormat: { supportsImage: true },
   });
   assert.deepEqual(retunedModelRule.config.optionSpecs, {
     reasoningLevel: { values: ["off", "high"], map: "{}" },
@@ -678,7 +1057,7 @@ test("ZCode clears a stale output cap when none is configured", async () => {
   assert.equal(byModel("flat-a"), undefined);
 });
 
-test("ZCode exports provider-declared input types, capabilities and reasoning levels", async () => {
+test("ZCode exports provider-declared image support and reasoning levels", async () => {
   const connection = await createConnection({
     label: "Mock Caps",
     protocol: "openai-chat",
@@ -690,11 +1069,12 @@ test("ZCode exports provider-declared input types, capabilities and reasoning le
   assert.equal(discovered.count, 2);
   const all = discovered.connection.models.find((m) => m.id === "caps-all");
   assert.equal(all.vision, true);
-  assert.equal(all.video, true);
-  assert.equal(all.pdf, true);
+  assert.equal(all.video, undefined);
+  assert.equal(all.pdf, undefined);
+  assert.equal(all.tools, true);
   assert.deepEqual(all.modalities.input, ["text", "image", "video", "file"]);
-  assert.equal(all.structuredOutput, true);
-  assert.equal(all.webSearch, true);
+  assert.equal(all.structuredOutput, undefined);
+  assert.equal(all.webSearch, undefined);
   assert.deepEqual(all.reasoningEfforts, ["low", "high"]);
 
   const result = await plan({
@@ -710,37 +1090,38 @@ test("ZCode exports provider-declared input types, capabilities and reasoning le
   const allRule = byModel("caps-all");
   assert.deepEqual(allRule.config.properties, {
     contextWindow: 128000,
-    inputFormat: { supportsImage: true, supportsVideo: true, supportsPdf: true },
-    supportsJsonSchemaOutput: true,
-    supportsNativeWebSearch: true,
+    inputFormat: { supportsImage: true },
   });
   assert.deepEqual(allRule.config.optionSpecs, {
     maxOutputTokens: { max: 16000 },
     reasoningLevel: { values: ["low", "high"], map: '{"reasoning_effort": reasoningLevel}' },
   });
 
-  // 提供商明确给出纯文本模态时，图片/视频/PDF 都写 false。
+  // 提供商明确给出纯文本模态时，图片输入写 false。
   const textRule = byModel("caps-text");
   assert.deepEqual(textRule.config.properties, {
     contextWindow: 64000,
-    inputFormat: { supportsImage: false, supportsVideo: false, supportsPdf: false },
+    inputFormat: { supportsImage: false },
   });
   assert.equal("optionSpecs" in textRule.config, false);
 
-  // 新能力字段必须写入内部配置，重启后还能重新读取。
+  // 新能力字段必须平铺写入内部配置，重启后还能重新读取。
   const saved = JSON.parse(await readFile(path.join(dataDir, "modelport.json"), "utf8"));
   const savedModel = saved.providers
     .find((p) => p.id === connection.providerId)
     .models.find((m) => m.id === "caps-all");
-  assert.equal(savedModel.capabilities.structuredOutput, true);
-  assert.equal(savedModel.capabilities.webSearch, true);
-  assert.equal(savedModel.capabilities.video, true);
-  assert.equal(savedModel.capabilities.pdf, true);
-  assert.deepEqual(savedModel.modalities.input, ["text", "image", "video", "file"]);
+  assert.equal(savedModel.structuredOutput, undefined);
+  assert.equal(savedModel.webSearch, undefined);
+  assert.equal(savedModel.video, undefined);
+  assert.equal(savedModel.pdf, undefined);
+  assert.equal(savedModel.tools, true);
+  assert.deepEqual(savedModel.input, ["text", "image", "video", "file"]);
   assert.deepEqual(savedModel.reasoningEfforts, ["low", "high"]);
+  assert.equal("capabilities" in savedModel, false);
+  assert.equal("modalities" in savedModel, false);
 });
 
-test("parses DeepSeek-style effort levels and system prompt capabilities", async () => {
+test("parses DeepSeek-style effort levels", async () => {
   const connection = await createConnection({
     label: "Mock DeepSeek",
     protocol: "openai-responses",
@@ -754,15 +1135,13 @@ test("parses DeepSeek-style effort levels and system prompt capabilities", async
   assert.equal(flash.contextWindow, 1048576);
   assert.equal(flash.maxOutput, 393216);
   assert.equal(flash.vision, true);
-  assert.equal(flash.video, false);
-  assert.equal(flash.pdf, false);
+  assert.equal(flash.video, undefined);
+  assert.equal(flash.pdf, undefined);
   assert.equal(flash.reasoning, true);
   assert.deepEqual(flash.reasoningEfforts, ["low", "high", "max"]);
-  assert.equal(flash.midConversationSystem, true);
   const pro = discovered.connection.models.find((m) => m.id === "ds-pro");
   assert.equal(pro.vision, false);
   assert.equal(pro.reasoning, true);
-  assert.equal(pro.midConversationSystem, false);
   assert.deepEqual(pro.reasoningEfforts, ["low", "high", "max"]);
 
   const result = await plan({
@@ -775,8 +1154,7 @@ test("parses DeepSeek-style effort levels and system prompt capabilities", async
   const rule = doc.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "ds-flash");
   assert.deepEqual(rule.config.properties, {
     contextWindow: 1048576,
-    inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
-    supportsMidConversationSystem: true,
+    inputFormat: { supportsImage: true },
   });
   assert.deepEqual(rule.config.optionSpecs, {
     maxOutputTokens: { max: 393216 },
@@ -1025,6 +1403,67 @@ test("caps max output and writes provider context as-is", async () => {
   assert.match(dsh, /maxTokens: 30000/);
 });
 
+test("caps context and output across all adapters", async () => {
+  const connection = globalThis.openaiConnection;
+  const result = await plan({
+    selections: [{ connectionId: connection.id, modelIds: ["mock-vision-1"] }],
+    limits: { maxContext: 131072, maxOutput: 30000 },
+    targets: [
+      { id: "opencode", enabled: true, options: { keyMode: "none" } },
+      { id: "mimo", enabled: true, options: { keyMode: "none" } },
+      { id: "pi", enabled: true, options: { keyMode: "none" } },
+      { id: "omp", enabled: true, options: { keyMode: "none" } },
+      { id: "dsh", enabled: true, options: { keyMode: "none" } },
+      { id: "zcode", enabled: true, options: { keyMode: "none" } },
+    ],
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.payload));
+  const files = result.payload.plan.files;
+  const file = (targetId) => files.find((f) => f.targetId === targetId);
+
+  const opencodeFile = file("opencode");
+  const opencode = JSON.parse(opencodeFile.contentMasked);
+  assert.deepEqual(opencode.providers["mock-provider"].models["mock-vision-1"].limit, {
+    context: 131072,
+    output: 30000,
+  });
+  assert.ok(opencodeFile.warnings.some((w) => w.includes("最大上下文上限 131072")));
+  assert.ok(opencodeFile.warnings.some((w) => w.includes("最大输出上限 30000")));
+
+  const mimo = JSON.parse(file("mimo").contentMasked);
+  assert.deepEqual(mimo.provider["mock-provider"].models["mock-vision-1"].limit, {
+    context: 131072,
+    output: 30000,
+  });
+
+  const pi = JSON.parse(file("pi").contentMasked);
+  const piModel = pi.providers["mock-provider"].models.find((m) => m.id === "mock-vision-1");
+  assert.equal(piModel.contextWindow, 131072);
+  assert.equal(piModel.maxTokens, 30000);
+  assert.ok(file("pi").warnings.some((w) => w.includes("最大上下文上限 131072")));
+
+  const ompFile = file("omp");
+  const omp = parseYaml(ompFile.contentMasked, { label: "omp" }).value;
+  const ompModel = omp.providers["Mock Provider"].models.find((m) => m.id === "mock-vision-1");
+  assert.equal(ompModel.contextWindow, 131072);
+  assert.equal(ompModel.maxTokens, 30000);
+  assert.ok(ompFile.warnings.some((w) => w.includes("最大上下文上限 131072")));
+  assert.ok(ompFile.warnings.some((w) => w.includes("最大输出上限 30000")));
+
+  const dsh = file("dsh").contentMasked;
+  assert.match(dsh, /contextWindow: 131072/);
+  assert.match(dsh, /maxTokens: 30000/);
+  assert.ok(file("dsh").warnings.some((w) => w.includes("最大上下文上限 131072")));
+
+  const zcode = JSON.parse(file("zcode").contentMasked);
+  const zcodeModel = zcode.config.modelConfigRules.providerModelRules.find(
+    (r) => r.providerId === "mock-provider" && r.modelId === "mock-vision-1",
+  );
+  assert.equal(zcodeModel.config.properties.contextWindow, 131072);
+  assert.equal(zcodeModel.config.optionSpecs.maxOutputTokens.max, 30000);
+  assert.ok(file("zcode").warnings.some((w) => w.includes("最大上下文上限 131072")));
+});
+
 test("env key mode writes environment references instead of secrets", async () => {
   const connection = globalThis.openaiConnection;
   const planResult = await plan({
@@ -1244,6 +1683,7 @@ test("imports a selected provider from an existing OpenCode config", async () =>
   assert.equal(connection.modelCount, 1);
   assert.equal(connection.models[0].contextWindow, 32000);
   assert.equal(connection.models[0].displayName, "Imported Model");
+  assert.equal(connection.models[0].tools, true);
 });
 
 test("rejects config paths outside the user home", async () => {
@@ -1313,40 +1753,35 @@ test("leaves provider-undeclared capabilities empty without name inference", asy
   assert.doesNotMatch(dsh, /maxTokens: 0/);
 });
 
-test("capability provenance survives internal config save and reload", async () => {
+test("manual model edits are written flat into the internal config", async () => {
   const connection = globalThis.openaiConnection;
-  const before = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
-  const visionBefore = before.models.find((m) => m.id === "mock-vision-1");
-  const flatBefore = before.models.find((m) => m.id === "flat-a");
-  assert.equal(visionBefore.sources.contextWindow, "provider");
-  assert.equal(visionBefore.sources.vision, "provider");
-  assert.equal(flatBefore.sources.contextWindow, "provider");
-  assert.equal(flatBefore.sources.vision, undefined);
+  const updated = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: { "mock-text-1": { vision: true, reasoning: true, tools: true } } },
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.payload));
 
   const configFile = path.join(dataDir, "modelport.json");
-  const saved = await request("/api/config", {
-    method: "PUT",
-    body: { text: await readFile(configFile, "utf8") },
-  });
-  assert.equal(saved.status, 200, JSON.stringify(saved.payload));
-
-  let after = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
-  let vision = after.models.find((m) => m.id === "mock-vision-1");
-  let flat = after.models.find((m) => m.id === "flat-a");
-  assert.equal(vision.sources.contextWindow, "provider");
-  assert.equal(vision.sources.vision, "provider");
-  assert.equal(flat.sources.contextWindow, "provider");
-  assert.equal(flat.sources.vision, undefined);
+  const savedDoc = JSON.parse(await readFile(configFile, "utf8"));
+  const savedProvider = savedDoc.providers.find((p) => p.id === connection.providerId);
+  const savedModel = savedProvider.models.find((m) => m.id === "mock-text-1");
+  assert.equal(savedModel.vision, true);
+  assert.equal(savedModel.reasoning, true);
+  assert.equal(savedModel.tools, true);
+  assert.equal("capabilities" in savedModel, false);
+  assert.equal("modalities" in savedModel, false);
+  assert.equal("provenance" in savedModel, false);
+  assert.equal("nativeVision" in savedModel, false);
+  assert.equal("discoveredAt" in savedProvider, false);
 
   const reloaded = await request("/api/config/reload", { method: "POST", body: {} });
   assert.equal(reloaded.status, 200, JSON.stringify(reloaded.payload));
-  after = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
-  vision = after.models.find((m) => m.id === "mock-vision-1");
-  flat = after.models.find((m) => m.id === "flat-a");
-  assert.equal(vision.sources.contextWindow, "provider");
-  assert.equal(vision.sources.vision, "provider");
-  assert.equal(flat.sources.contextWindow, "provider");
-  assert.equal(flat.sources.vision, undefined);
+  const after = (await request("/api/state")).payload.connections.find((c) => c.id === connection.id);
+  const model = after.models.find((m) => m.id === "mock-text-1");
+  assert.equal(model.vision, true);
+  assert.equal(model.reasoning, true);
+  assert.equal(model.tools, true);
+  assert.equal(model.sources.vision, "manual");
 });
 
 test("maintains a human-readable internal config and reloads edits", async () => {
@@ -1365,7 +1800,7 @@ test("maintains a human-readable internal config and reloads edits", async () =>
       selection: { "mock-provider": ["mock-vision-1"] },
       default: { provider: "mock-provider", model: "mock-vision-1" },
       agents: { opencode: { enabled: true, keyMode: "env" } },
-      limits: { maxOutput: 30000, contextMode: "input", contextIncludesOutput: true },
+      limits: { maxOutput: 30000, maxContext: 131072, contextMode: "input", contextIncludesOutput: true },
     },
   });
   assert.equal(prefs.status, 200, JSON.stringify(prefs.payload));
@@ -1374,7 +1809,7 @@ test("maintains a human-readable internal config and reloads edits", async () =>
   assert.equal(config.defaultModel, undefined);
   assert.equal(config.agents.opencode.keyMode, "env");
   assert.equal(config.agents.opencode.writeDefault, undefined);
-  assert.deepEqual(config.limits, { maxOutput: 30000, contextMode: "input", contextIncludesOutput: true });
+  assert.deepEqual(config.limits, { maxOutput: 30000, maxContext: 131072, contextMode: "input", contextIncludesOutput: true });
 
   config.providers.find((p) => p.id === "mock-provider").name = "Mock Provider Edited";
   config.providers.find((p) => p.id === "mock-provider").models.find((m) => m.id === "mock-vision-1").contextWindow = 65536;
@@ -1439,10 +1874,11 @@ test("capability modes adjust exported capabilities without touching stored meta
     targets,
     capabilityModes: {
       vision: "off",
+      tools: "off",
+      video: "on",
+      pdf: "on",
       structuredOutput: "on",
       webSearch: "on",
-      midConversationSystem: "on",
-      tools: "off",
     },
   });
   assert.equal(result.status, 200, JSON.stringify(result.payload));
@@ -1459,9 +1895,10 @@ test("capability modes adjust exported capabilities without touching stored meta
   const zcode = JSON.parse(files.find((f) => f.targetId === "zcode").contentMasked);
   const rule = zcode.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "mock-vision-1");
   assert.equal(rule.config.properties.inputFormat.supportsImage, false);
-  assert.equal(rule.config.properties.supportsJsonSchemaOutput, true);
-  assert.equal(rule.config.properties.supportsNativeWebSearch, true);
-  assert.equal(rule.config.properties.supportsMidConversationSystem, true);
+  assert.equal(rule.config.properties.inputFormat.supportsVideo, undefined);
+  assert.equal(rule.config.properties.inputFormat.supportsPdf, undefined);
+  assert.equal(rule.config.properties.supportsJsonSchemaOutput, undefined);
+  assert.equal(rule.config.properties.supportsNativeWebSearch, undefined);
 
   // 全开时生成的 properties 与 ZCode 官方模型配置结构一致。
   const beforeState = await request("/api/state");
@@ -1473,11 +1910,9 @@ test("capability modes adjust exported capabilities without touching stored meta
     targets: [{ id: "zcode", enabled: true, options: { keyMode: "none" } }],
     capabilityModes: {
       vision: "on",
+      tools: "on",
       video: "on",
       pdf: "on",
-      structuredOutput: "on",
-      webSearch: "on",
-      midConversationSystem: "on",
     },
   });
   assert.equal(allOn.status, 200, JSON.stringify(allOn.payload));
@@ -1485,10 +1920,7 @@ test("capability modes adjust exported capabilities without touching stored meta
   const allOnRule = allOnDoc.config.modelConfigRules.providerModelRules.find((r) => r.modelId === "mock-vision-1");
   assert.deepEqual(allOnRule.config.properties, {
     contextWindow: currentModel.contextWindow,
-    inputFormat: { supportsImage: true, supportsVideo: true, supportsPdf: true },
-    supportsJsonSchemaOutput: true,
-    supportsNativeWebSearch: true,
-    supportsMidConversationSystem: true,
+    inputFormat: { supportsImage: true },
   });
 
   // 全局调整只作用于导出副本，不改存储的模型元数据。
@@ -1497,7 +1929,9 @@ test("capability modes adjust exported capabilities without touching stored meta
     .find((c) => c.id === connection.id)
     .models.find((m) => m.id === "mock-vision-1");
   assert.equal(stored.vision, true);
-  assert.equal(stored.structuredOutput, null);
+  assert.equal(stored.structuredOutput, undefined);
+  assert.equal(stored.video, undefined);
+  assert.equal(stored.pdf, undefined);
 });
 
 test("DSH always disables reasoning regardless of reasoningMode", async () => {
@@ -1516,4 +1950,193 @@ test("DSH always disables reasoning regardless of reasoningMode", async () => {
     assert.equal(text.match(/reasoningEfforts: false/g)?.length, 2, `${mode}: ${text}`);
     assert.doesNotMatch(text, /reasoningEfforts: \{\}/);
   }
+});
+
+test("persists discoverPath and manual overrides across reload and can reset them", async () => {
+  const connection = await createConnection({
+    label: "Persist Test",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    discoverPath: "/models",
+  });
+  await discover(connection);
+  const updated = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: { "mock-text-1": { contextWindow: 64000, vision: true } } },
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.payload));
+
+  const saved = JSON.parse(await readFile(path.join(dataDir, "modelport.json"), "utf8"));
+  const savedProvider = saved.providers.find((p) => p.id === connection.providerId);
+  assert.equal(savedProvider.discoverPath, "/models");
+  assert.deepEqual(savedProvider.overrides["mock-text-1"], { contextWindow: 64000, vision: true });
+  assert.ok(savedProvider.baseModels.some((m) => m.id === "mock-text-1"));
+
+  const reloaded = await request("/api/config/reload", { method: "POST", body: {} });
+  assert.equal(reloaded.status, 200, JSON.stringify(reloaded.payload));
+  let state = await request("/api/state");
+  let restored = state.payload.connections.find((c) => c.id === connection.id);
+  assert.equal(restored.discoverPath, "/models");
+  assert.deepEqual(restored.overrides["mock-text-1"], { contextWindow: 64000, vision: true });
+  let model = restored.models.find((m) => m.id === "mock-text-1");
+  assert.equal(model.contextWindow, 64000);
+  assert.equal(model.vision, true);
+  assert.equal(model.sources.vision, "manual");
+
+  const reset = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: {} },
+  });
+  assert.equal(reset.status, 200, JSON.stringify(reset.payload));
+  state = await request("/api/state");
+  restored = state.payload.connections.find((c) => c.id === connection.id);
+  model = restored.models.find((m) => m.id === "mock-text-1");
+  assert.equal(model.contextWindow, 128000);
+  assert.equal(model.vision, null);
+});
+
+test("importing an env-referenced key keeps the env reference without snapshotting into vault", async () => {
+  const piFile = path.join(home, ".pi", "agent", "models.json");
+  await mkdir(path.dirname(piFile), { recursive: true });
+  let doc = { $schema: "https://pi.dev/schemas/models.schema.json", providers: {} };
+  try {
+    doc = JSON.parse(await readFile(piFile, "utf8"));
+  } catch {
+    /* start fresh */
+  }
+  doc.providers = doc.providers || {};
+  doc.providers["env-import-test"] = {
+    name: "Env Import Test",
+    baseUrl: `${mock.url}/v1`,
+    api: "anthropic-messages",
+    apiKey: "$MODELPORT_TEST_IMPORT_KEY",
+    models: [{ id: "env-model" }],
+  };
+  await writeFile(piFile, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+  process.env.MODELPORT_TEST_IMPORT_KEY = "snapshot-secret-value";
+  try {
+    const scan = await request("/api/import/scan");
+    assert.equal(scan.status, 200, JSON.stringify(scan.payload));
+    const candidate = scan.payload.candidates.find((c) => c.providerId === "env-import-test");
+    assert.ok(candidate, "candidate should be scanned");
+    assert.equal(candidate.keyHint, "$MODELPORT_TEST_IMPORT_KEY");
+    assert.equal(JSON.stringify(scan.payload).includes("snapshot-secret-value"), false);
+    const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
+    assert.equal(imported.status, 200, JSON.stringify(imported.payload));
+    const connection = imported.payload.imported[0];
+    assert.equal(connection.keyEnv, "MODELPORT_TEST_IMPORT_KEY");
+    assert.equal(connection.keyHint, "$MODELPORT_TEST_IMPORT_KEY");
+    const vault = JSON.parse(await readFile(path.join(dataDir, "credentials.json"), "utf8"));
+    assert.equal(vault.keys[connection.id], undefined);
+  } finally {
+    delete process.env.MODELPORT_TEST_IMPORT_KEY;
+  }
+});
+
+test("rejects plans when target files or provider state changed and blocks re-applying", async () => {
+  const connection = await createConnection({
+    label: "Stale Plan Test",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+  });
+  await discover(connection);
+  const staleDir = path.join(home, "stale-test");
+  const staleFile = path.join(staleDir, "models.json");
+  const sourceStaleFile = path.join(staleDir, "source-stale", "models.json");
+  const consumedFile = path.join(staleDir, "consumed", "models.json");
+  const makePlan = (configPath) =>
+    plan({
+      selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }],
+      targets: [{ id: "pi", enabled: true, options: { keyMode: "none", configPath } }],
+    });
+
+  const filePlan = await makePlan(staleFile);
+  assert.equal(filePlan.status, 200, JSON.stringify(filePlan.payload));
+  await mkdir(staleDir, { recursive: true });
+  await writeFile(staleFile, "external edit\n", "utf8");
+  const staleApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: filePlan.payload.plan.id, backup: true },
+  });
+  assert.equal(staleApply.status, 409, JSON.stringify(staleApply.payload));
+  assert.equal(staleApply.payload.error.code, "plan_stale");
+  assert.equal(await readFile(staleFile, "utf8"), "external edit\n");
+
+  const sourcePlan = await makePlan(sourceStaleFile);
+  assert.equal(sourcePlan.status, 200, JSON.stringify(sourcePlan.payload));
+  const changed = await request(`/api/connections/${connection.id}/overrides`, {
+    method: "PUT",
+    body: { overrides: { "mock-text-1": { vision: true } } },
+  });
+  assert.equal(changed.status, 200, JSON.stringify(changed.payload));
+  const sourceStaleApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: sourcePlan.payload.plan.id, backup: true },
+  });
+  assert.equal(sourceStaleApply.status, 409, JSON.stringify(sourceStaleApply.payload));
+  assert.equal(sourceStaleApply.payload.error.code, "plan_stale");
+  assert.equal(existsSync(sourceStaleFile), false);
+
+  const consumedPlan = await makePlan(consumedFile);
+  assert.equal(consumedPlan.status, 200, JSON.stringify(consumedPlan.payload));
+  const firstApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: consumedPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(firstApply.status, 200, JSON.stringify(firstApply.payload));
+  assert.ok(firstApply.payload.results.some((r) => r.applied));
+  const secondApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: consumedPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(secondApply.status, 409, JSON.stringify(secondApply.payload));
+  assert.equal(secondApply.payload.error.code, "plan_consumed");
+});
+
+test("removed connection headers disappear on the next apply while unrelated target headers stay", async () => {
+  const connection = await createConnection({
+    label: "Header Ownership Test",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    headers: { "x-auth": "old", "x-keep": "one" },
+  });
+  await discover(connection);
+  const targetOptions = { id: "opencode", enabled: true, options: { keyMode: "none" } };
+  const select = { selections: [{ connectionId: connection.id, modelIds: ["mock-text-1"] }], targets: [targetOptions] };
+  const file = path.join(home, ".config", "opencode", "opencode.json");
+
+  const firstPlan = await plan(select);
+  assert.equal(firstPlan.status, 200, JSON.stringify(firstPlan.payload));
+  const firstApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: firstPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(firstApply.status, 200, JSON.stringify(firstApply.payload));
+  let doc = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(doc.providers[connection.providerId].headers, { "x-auth": "old", "x-keep": "one" });
+
+  doc.providers[connection.providerId].headers["x-manual"] = "keep-me";
+  await writeFile(file, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+
+  const patched = await request(`/api/connections/${connection.id}`, {
+    method: "PATCH",
+    body: { headers: { "x-keep": "two" } },
+  });
+  assert.equal(patched.status, 200, JSON.stringify(patched.payload));
+
+  const secondPlan = await plan(select);
+  assert.equal(secondPlan.status, 200, JSON.stringify(secondPlan.payload));
+  const secondApply = await request("/api/apply", {
+    method: "POST",
+    body: { planId: secondPlan.payload.plan.id, backup: true },
+  });
+  assert.equal(secondApply.status, 200, JSON.stringify(secondApply.payload));
+  doc = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(doc.providers[connection.providerId].headers, {
+    "x-manual": "keep-me",
+    "x-keep": "two",
+  });
 });

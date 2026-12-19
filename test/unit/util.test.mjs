@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import {
   discoveryUrl,
   normalizeBaseUrl,
@@ -7,15 +8,17 @@ import {
   stripVersionSuffix,
   maskSecretText,
 } from "../../src/core/util.mjs";
-import { resolveModelLimits, targetBaseUrl } from "../../src/core/adapters/shared.mjs";
+import { mergeHeaders, resolveModelLimits, targetBaseUrl } from "../../src/core/adapters/shared.mjs";
 import { unifiedDiff } from "../../src/core/diff.mjs";
 import { updateDshProviders, yamlScalar } from "../../src/core/yaml-edit.mjs";
 import { isChatModel, prettyModelName } from "../../src/core/heuristics.mjs";
 import { protocolFromPackage } from "../../src/core/importers.mjs";
-import { capabilityBadges } from "../../src/web/cap-badges.mjs";
+import { capabilityBadges } from "../../src/core/cap-badges.mjs";
 import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
 import { applyCapabilityModes, normalizeCapabilityModes } from "../../src/core/capability-modes.mjs";
 import { normalizeLimits, stateFromConfig } from "../../src/core/modelport-config.mjs";
+import { parseYaml, stringifyYaml } from "../../src/core/yaml.mjs";
+import { configPaths } from "../../src/core/paths.mjs";
 
 test("resolveModelLimits writes context when output is missing", () => {
   const applied = resolveModelLimits({ contextWindow: 128000, maxOutput: null }, {});
@@ -87,14 +90,18 @@ test("unifiedDiff falls back for very large inputs instead of building a quadrat
   assert.match(diff, /\+new line 2999/);
 });
 
-test("normalizeLimits clamps the output cap to the token ceiling", () => {
+test("normalizeLimits clamps the output and context caps to the token ceiling", () => {
   assert.equal(normalizeLimits({ maxOutput: 30000 }).maxOutput, 30000);
   assert.equal(normalizeLimits({ maxOutput: 1e15 }).maxOutput, 20_000_000);
   assert.equal(normalizeLimits({ maxOutput: 0 }).maxOutput, 0);
   assert.equal(normalizeLimits({ maxOutput: -5 }).maxOutput, 0);
+  assert.equal(normalizeLimits({ maxContext: 128000 }).maxContext, 128000);
+  assert.equal(normalizeLimits({ maxContext: 1e15 }).maxContext, 20_000_000);
+  assert.equal(normalizeLimits({ maxContext: 0 }).maxContext, 0);
+  assert.equal(normalizeLimits({ maxContext: -5 }).maxContext, 0);
 });
 
-test("stateFromConfig restores input modalities and model capabilities", () => {
+test("stateFromConfig restores flat model capabilities and modalities", () => {
   const state = stateFromConfig({
     $schema: "./modelport.schema.json",
     version: 2,
@@ -110,34 +117,33 @@ test("stateFromConfig restores input modalities and model capabilities", () => {
             name: "M1",
             contextWindow: 128000,
             maxOutput: 16000,
-            capabilities: {
-              vision: true,
-              reasoning: true,
-              tools: true,
-              structuredOutput: true,
-              webSearch: true,
-              midConversationSystem: true,
-            },
-            modalities: { input: ["text", "image", "video", "file"], output: ["text"] },
+            vision: true,
+            reasoning: true,
+            tools: true,
+            input: ["text", "image", "video", "file"],
+            output: ["text"],
             reasoningEfforts: ["low", "high"],
-            nativeVision: true,
-            provenance: { contextWindow: "provider", capabilities: { vision: "manual" } },
           },
         ],
       },
     ],
-    limits: { maxOutput: 0, contextMode: "input", contextIncludesOutput: true },
+    limits: { maxOutput: 0, maxContext: 0, contextMode: "input", contextIncludesOutput: true },
   });
   const model = state.connections[0].models[0];
-  assert.equal(model.structuredOutput, true);
-  assert.equal(model.webSearch, true);
-  assert.equal(model.midConversationSystem, true);
+  assert.equal(model.tools, true);
+  assert.equal(model.video, undefined);
+  assert.equal(model.pdf, undefined);
+  assert.equal(model.structuredOutput, undefined);
+  assert.equal(model.webSearch, undefined);
   assert.deepEqual(model.modalities, { input: ["text", "image", "video", "file"], output: ["text"] });
   assert.deepEqual(model.reasoningEfforts, ["low", "high"]);
-  assert.equal(model.sources.structuredOutput, "provider");
-  assert.equal(model.sources.vision, "manual");
-  assert.equal(model.confidence.webSearch, "high");
-  assert.equal(model.hasOverrides, true);
+  assert.equal(model.sources.tools, "config");
+  assert.equal(model.sources.video, undefined);
+  assert.equal(model.sources.pdf, undefined);
+  assert.equal(model.sources.structuredOutput, undefined);
+  assert.equal(model.sources.vision, "config");
+  assert.equal(model.confidence.webSearch, undefined);
+  assert.equal(model.hasOverrides, false);
 });
 
 test("updateDshProviders replaces providers with exactly the selected set", () => {
@@ -243,9 +249,47 @@ test("updateDshProviders omits capacities the provider did not declare", () => {
   assert.doesNotMatch(result, /maxTokens:/);
 });
 
+test("resolveModelLimits caps context like output and reports truncation separately", () => {
+  const applied = resolveModelLimits(
+    { contextWindow: 200000, maxOutput: 64000 },
+    { maxContext: 131072, maxOutput: 30000 },
+  );
+  assert.equal(applied.rawContext, 200000);
+  assert.equal(applied.contextWindow, 131072);
+  assert.equal(applied.contextCapped, true);
+  assert.equal(applied.rawOutput, 64000);
+  assert.equal(applied.maxOutput, 30000);
+  assert.equal(applied.capped, true);
+
+  const lower = resolveModelLimits(
+    { contextWindow: 64000, maxOutput: 8000 },
+    { maxContext: 131072, maxOutput: 30000 },
+  );
+  assert.equal(lower.contextWindow, 64000);
+  assert.equal(lower.contextCapped, false);
+  assert.equal(lower.maxOutput, 8000);
+  assert.equal(lower.capped, false);
+});
+
+test("resolveModelLimits fills missing context from the cap", () => {
+  const applied = resolveModelLimits({ contextWindow: null, maxOutput: null }, { maxContext: 131072 });
+  assert.equal(applied.rawContext, null);
+  assert.equal(applied.contextWindow, 131072);
+  assert.equal(applied.contextCapped, false);
+  assert.equal(applied.maxOutput, null);
+
+  const uncapped = resolveModelLimits({ contextWindow: null, maxOutput: null }, { maxContext: 0 });
+  assert.equal(uncapped.contextWindow, null);
+});
+
 test("resolveModelLimits keeps capacities as positive integers", () => {
-  const applied = resolveModelLimits({ contextWindow: 128000.7, maxOutput: 32000.4 }, {});
+  const applied = resolveModelLimits(
+    { contextWindow: 128000.7, maxOutput: 32000.4 },
+    { maxContext: 100000.6 },
+  );
   assert.equal(applied.rawContext, 128001);
+  assert.equal(applied.contextWindow, 100001);
+  assert.equal(applied.contextCapped, true);
   assert.equal(applied.rawOutput, 32000);
   assert.equal(applied.maxOutput, 32000);
 });
@@ -318,39 +362,26 @@ test("isChatModel excludes image and audio generation models", () => {
 
 test("capability badges keep identical labels across all capability states", () => {
   const labels = (model) => capabilityBadges(model).map((badge) => badge.label);
-  const expected = ["多模态", "视频", "文件", "推理", "工具", "结构化", "联网"];
+  const expected = ["多模态", "推理", "工具"];
   assert.deepEqual(labels({ vision: true, reasoning: true, tools: true }), expected);
   assert.deepEqual(labels({ vision: false, reasoning: false, tools: false }), expected);
   assert.deepEqual(labels({ vision: null, reasoning: null, tools: undefined }), expected);
-  assert.deepEqual(labels({ vision: true, nativeVision: true, sources: { vision: "manual" } }), expected);
 });
 
 test("capability badges highlight only active capabilities", () => {
   const classes = (model) => capabilityBadges(model).map((badge) => badge.cls);
-  assert.deepEqual(classes({ vision: true, reasoning: true, tools: true, nativeVision: true }), [
+  assert.deepEqual(classes({ vision: true, reasoning: true, tools: true }), [
     "on",
-    "none",
-    "none",
     "reason",
     "on",
-    "none",
-    "none",
   ]);
   assert.deepEqual(classes({ vision: null, reasoning: false, tools: null }), [
     "none",
     "none",
     "none",
-    "none",
-    "none",
-    "none",
-    "none",
   ]);
-  assert.deepEqual(classes({ vision: true, nativeVision: false, sources: { vision: "manual" } }), [
-    "forced",
-    "none",
-    "none",
-    "none",
-    "none",
+  assert.deepEqual(classes({ vision: true, sources: { vision: "manual" } }), [
+    "on",
     "none",
     "none",
   ]);
@@ -362,6 +393,28 @@ test("normalizeReasoningMode falls back to follow for invalid values", () => {
   assert.equal(normalizeReasoningMode("follow"), "follow");
   assert.equal(normalizeReasoningMode(undefined), "follow");
   assert.equal(normalizeReasoningMode("bogus"), "follow");
+});
+
+test("mergeHeaders removes previously managed headers but keeps unrelated ones", () => {
+  const merged = mergeHeaders(
+    { "X-Auth": "old", "X-Keep": "1", "X-Manual": "manual" },
+    { "x-keep": "2" },
+    ["x-auth", "x-keep"],
+  );
+  assert.deepEqual(merged, { "X-Manual": "manual", "x-keep": "2" });
+  assert.deepEqual(mergeHeaders({ "X-Manual": "manual" }, {}, ["x-auth"]), { "X-Manual": "manual" });
+});
+
+test("updateDshProviders refuses inline config and providers mappings", () => {
+  const base = "- id: llm-pi-ai\n  name: \"@deepseek-ai/dsh-llm-pi-ai\"\n  config:\n";
+  assert.throws(
+    () => updateDshProviders(`${base}    providers: {}\n    other: keep\n`, []),
+    /providers.*内联写法/,
+  );
+  assert.throws(
+    () => updateDshProviders("- id: llm-pi-ai\n  name: \"@deepseek-ai/dsh-llm-pi-ai\"\n  config: {}\n", []),
+    /config.*内联写法/,
+  );
 });
 
 test("applyReasoningMode overrides reasoning on a copy and clears efforts when off", () => {
@@ -383,29 +436,179 @@ test("applyReasoningMode overrides reasoning on a copy and clears efforts when o
 test("capability modes only override explicit on/off choices", () => {
   const model = {
     vision: true,
-    video: null,
-    pdf: false,
     tools: true,
-    structuredOutput: null,
-    webSearch: false,
-    midConversationSystem: null,
   };
   const modes = normalizeCapabilityModes({
     vision: "off",
-    video: "on",
     tools: "bogus",
+    video: "on",
+    pdf: "on",
     structuredOutput: "on",
-    midConversationSystem: "on",
+    webSearch: "on",
   });
-  assert.equal(modes.tools, "follow");
+  assert.deepEqual(modes, { vision: "off", tools: "follow" });
   const next = applyCapabilityModes(model, modes);
   assert.equal(next.vision, false);
-  assert.equal(next.video, true);
-  assert.equal(next.pdf, false);
   assert.equal(next.tools, true);
-  assert.equal(next.structuredOutput, true);
-  assert.equal(next.webSearch, false);
-  assert.equal(next.midConversationSystem, true);
+  assert.equal("video" in next, false);
+  assert.equal("pdf" in next, false);
+  assert.equal("structuredOutput" in next, false);
+  assert.equal("webSearch" in next, false);
   assert.notEqual(next, model);
   assert.equal(model.vision, true);
+});
+
+test("parseYaml reads OMP-style YAML block and flow values", () => {
+  const source = [
+    "---",
+    "# header",
+    "modelRoles:",
+    "  default: old/model # inline",
+    "providers:",
+    "  gateway:",
+    "    baseUrl: https://gateway.example/v1",
+    "    api: openai-completions",
+    "    apiKey: \"!echo secret\"",
+    "    headers:",
+    "      X-Team: infra",
+    "      X-Note: |",
+    "        line one",
+    "        # kept literal",
+    "        line three",
+    "      X-Color: red#not-comment",
+    "    models:",
+    "      - id: m1",
+    "        name: 'It''s a model'",
+    "        input: [text, image]",
+    "        contextWindow: 128000",
+    "        cost: { input: 2.5, output: 10, cacheRead: 1.25 }",
+    "      -",
+    "        id: m2",
+    "        name: \"Quoted # hash\"",
+    "    empty:",
+    "    list: []",
+    "flag: true",
+    "count: 0x10",
+    "ratio: 1.5e2",
+    "nothing: ~",
+    "...",
+  ].join("\r\n");
+  const { value, hadComments } = parseYaml(`\uFEFF${source}`, { label: "test.yml" });
+  assert.equal(hadComments, true);
+  assert.equal(value.modelRoles.default, "old/model");
+  const provider = value.providers.gateway;
+  assert.equal(provider.baseUrl, "https://gateway.example/v1");
+  assert.equal(provider.api, "openai-completions");
+  assert.equal(provider.apiKey, "!echo secret");
+  assert.equal(provider.headers["X-Team"], "infra");
+  assert.equal(provider.headers["X-Note"], "line one\n# kept literal\nline three\n");
+  assert.equal(provider.headers["X-Color"], "red#not-comment");
+  assert.equal(provider.models[0].id, "m1");
+  assert.equal(provider.models[0].name, "It's a model");
+  assert.deepEqual(provider.models[0].input, ["text", "image"]);
+  assert.equal(provider.models[0].contextWindow, 128000);
+  assert.deepEqual(provider.models[0].cost, { input: 2.5, output: 10, cacheRead: 1.25 });
+  assert.equal(provider.models[1].id, "m2");
+  assert.equal(provider.models[1].name, "Quoted # hash");
+  assert.equal(provider.empty, null);
+  assert.deepEqual(provider.list, []);
+  assert.equal(value.flag, true);
+  assert.equal(value.count, 16);
+  assert.equal(value.ratio, 150);
+  assert.equal(value.nothing, null);
+
+  const clean = parseYaml("providers:\n  p:\n    models: []\n", { label: "clean.yml" });
+  assert.equal(clean.hadComments, false);
+  assert.deepEqual(clean.value, { providers: { p: { models: [] } } });
+  assert.equal(parseYaml("note: >-\n  first\n  second\n\n  third\n").value.note, "first second\nthird");
+  assert.equal(parseYaml("name: a:b\nurl: \"http://x/#frag\"\n").value.name, "a:b");
+  assert.equal(parseYaml("url: \"http://x/#frag\"\n").value.url, "http://x/#frag");
+});
+
+test("stringifyYaml round-trips models with safe quoting", () => {
+  const doc = {
+    providers: {
+      "Gateway Chat": {
+        baseUrl: "https://gateway.example/v1",
+        api: "openai-completions",
+        apiKey: "!echo secret",
+        headers: { "X-Team": "infra: platform", "X-Empty": "" },
+        models: [
+          {
+            id: "mock-vision-1",
+            name: "Model: One",
+            reasoning: true,
+            input: ["text", "image"],
+            supportsTools: false,
+            contextWindow: 200000,
+            maxTokens: 32000,
+            cost: { input: 1.5, output: 10, cacheRead: 0, cacheWrite: 0 },
+          },
+        ],
+      },
+    },
+    weird: ["true", "123", "0x10", "- dash", "a: b", "#tag", "@home", "...", "yes", "a\nb"],
+    emptyObject: {},
+    emptyArray: [],
+    nullValue: null,
+  };
+  const text = stringifyYaml(doc);
+  assert.match(text, /"Gateway Chat":/);
+  assert.match(text, /apiKey: "!echo secret"/);
+  assert.match(text, /name: "Model: One"/);
+  assert.match(text, /X-Empty: ""/);
+  const parsed = parseYaml(text, { label: "roundtrip.yml" });
+  assert.equal(parsed.hadComments, false);
+  assert.deepEqual(parsed.value, doc);
+  assert.equal(stringifyYaml(parsed.value), text);
+});
+
+test("parseYaml rejects anchors, aliases, tags and malformed input", () => {
+  const inputs = [
+    "providers:\n  a: &base\n    baseUrl: x\n",
+    "providers:\n  a: *base\n",
+    "providers:\n  a: !!str x\n",
+    "tags: [&a x]\n",
+    "providers:\n\ta: 1\n",
+    "providers:\n  a: 1\n b: 2\n",
+    "name: \"unterminated\n",
+    "name: \"\\q\"\n",
+    "name: \"x\" y\n",
+    "list: [a, b\n",
+  ];
+  for (const input of inputs) {
+    assert.throws(() => parseYaml(input, { label: "bad.yml" }), /bad\.yml 解析失败/, input);
+  }
+});
+
+test("configPaths resolves Oh My Pi env overrides and profiles", () => {
+  const home = path.resolve("D:/tmp/modelport-home");
+  const plain = configPaths(home, {});
+  assert.equal(plain.omp.dir, path.join(home, ".omp", "agent"));
+  assert.equal(plain.omp.models, path.join(home, ".omp", "agent", "models.yml"));
+  assert.equal(plain.omp.modelsYaml, path.join(home, ".omp", "agent", "models.yaml"));
+
+  const renamed = configPaths(home, { PI_CONFIG_DIR: ".omp-dev" });
+  assert.equal(renamed.omp.models, path.join(home, ".omp-dev", "agent", "models.yml"));
+
+  const customAgent = configPaths(home, { PI_CODING_AGENT_DIR: path.join(home, "custom-agent") });
+  assert.equal(customAgent.omp.dir, path.join(home, "custom-agent"));
+
+  const profiled = configPaths(home, {
+    PI_CONFIG_DIR: ".omp-dev",
+    OMP_PROFILE: "work",
+    PI_PROFILE: "ignored",
+    PI_CODING_AGENT_DIR: path.join(home, "custom-agent"),
+  });
+  assert.equal(profiled.omp.dir, path.join(home, ".omp-dev", "profiles", "work", "agent"));
+  assert.equal(profiled.omp.models, path.join(home, ".omp-dev", "profiles", "work", "agent", "models.yml"));
+
+  const piProfile = configPaths(home, { PI_PROFILE: "legacy" });
+  assert.equal(piProfile.omp.dir, path.join(home, ".omp", "profiles", "legacy", "agent"));
+  const emptyOmpProfile = configPaths(home, { OMP_PROFILE: "", PI_PROFILE: "legacy" });
+  assert.equal(emptyOmpProfile.omp.dir, path.join(home, ".omp", "agent"));
+  const invalidProfile = configPaths(home, { OMP_PROFILE: "Bad/Name" });
+  assert.equal(invalidProfile.omp.dir, path.join(home, ".omp", "agent"));
+  const explicitDefault = configPaths(home, { OMP_PROFILE: "default" });
+  assert.equal(explicitDefault.omp.dir, path.join(home, ".omp", "agent"));
 });

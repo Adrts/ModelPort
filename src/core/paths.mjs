@@ -12,6 +12,19 @@ export function resolveDataDir(home, env = process.env) {
   return path.join(home, ".modelport");
 }
 
+const OMP_PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const OMP_RESERVED_PROFILE = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\..*)?$/i;
+
+/** 与 OMP 一致地宽松解析命名 profile；空值、default 或非法值回退到默认 profile。 */
+function normalizeOmpProfile(raw) {
+  if (typeof raw !== "string") return null;
+  const name = raw.trim();
+  if (!name || name === "default") return null;
+  if (name === "." || name === ".." || name.endsWith(".")) return null;
+  if (!OMP_PROFILE_NAME.test(name) || OMP_RESERVED_PROFILE.test(name)) return null;
+  return name;
+}
+
 export function configPaths(home, env = process.env) {
   const xdgConfig = env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config");
   const opencodeDir = path.join(xdgConfig, "opencode");
@@ -19,6 +32,16 @@ export function configPaths(home, env = process.env) {
     ? path.join(path.resolve(env.MIMOCODE_HOME.trim()), "config")
     : path.join(xdgConfig, "mimocode");
   const piAgentDir = env.PI_CODING_AGENT_DIR?.trim() || path.join(home, ".pi", "agent");
+  // Oh My Pi（OMP）沿用 Pi 的目录环境变量：PI_CONFIG_DIR 改配置根名（默认 .omp），
+  // OMP_PROFILE / PI_PROFILE 选择命名 profile，PI_CODING_AGENT_DIR 覆盖默认 profile 的 agent 目录。
+  const ompRoot = path.join(home, env.PI_CONFIG_DIR?.trim() || ".omp");
+  const ompProfileRaw = env.OMP_PROFILE !== undefined ? env.OMP_PROFILE : env.PI_PROFILE;
+  const ompProfile = normalizeOmpProfile(ompProfileRaw);
+  const ompAgentDir = ompProfile
+    ? path.join(ompRoot, "profiles", ompProfile, "agent")
+    : env.PI_CODING_AGENT_DIR?.trim()
+      ? path.resolve(env.PI_CODING_AGENT_DIR.trim())
+      : path.join(ompRoot, "agent");
   const dshProfiles = path.join(env.DSH_HOME?.trim() || path.join(home, ".dsh"), "profiles");
   const dshProfile = env.DSH_PROFILE?.trim() || "desktop";
   const dshProfileDir = env.DSH_PROFILE_DIR?.trim() || path.join(dshProfiles, dshProfile);
@@ -45,6 +68,11 @@ export function configPaths(home, env = process.env) {
       models: path.join(piAgentDir, "models.json"),
       settings: path.join(piAgentDir, "settings.json"),
       auth: path.join(piAgentDir, "auth.json"),
+    },
+    omp: {
+      dir: ompAgentDir,
+      models: path.join(ompAgentDir, "models.yml"),
+      modelsYaml: path.join(ompAgentDir, "models.yaml"),
     },
     zcode: {
       config: zcodeConfig,

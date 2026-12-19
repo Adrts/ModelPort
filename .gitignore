@@ -1,7 +1,10 @@
 node_modules/
+__pycache__/
 .modelport/
 .tmp/
 .screenshots/
 dist/
+.venv/
+build/
 *.log
 Thumbs.db

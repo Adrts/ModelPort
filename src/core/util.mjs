@@ -257,6 +257,3 @@ export function clampInt(value, { min = 1, max = 100_000_000, fallback = null } 
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-export function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}

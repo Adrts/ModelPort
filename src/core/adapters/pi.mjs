@@ -69,7 +69,7 @@
  */
 import { parseJsonc } from "../util.mjs";
 import { targetMetadata } from "../targets.mjs";
-import { PROTOCOLS, formattedCost, resolveModelLimits, targetBaseUrl } from "./shared.mjs";
+import { PROTOCOLS, formattedCost, mergeHeaders, resolveModelLimits, targetBaseUrl } from "./shared.mjs";
 
 function choosePaths(ctx) {
   const base = ctx.configPaths.pi;
@@ -83,14 +83,14 @@ function buildModel(model, includeCosts, limits) {
     name: model.displayName,
     ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
     ...(typeof model.vision === "boolean" ? { input: model.vision ? ["text", "image"] : ["text"] } : {}),
-    ...(applied.rawContext !== null ? { contextWindow: applied.rawContext } : {}),
+    ...(applied.contextWindow !== null ? { contextWindow: applied.contextWindow } : {}),
     ...(applied.maxOutput !== null ? { maxTokens: applied.maxOutput } : {}),
   };
   if (includeCosts && model.cost) {
     const cost = formattedCost(model);
     if (cost) entry.cost = cost;
   }
-  return { entry, capped: applied.capped };
+  return { entry, capped: applied.capped, contextCapped: applied.contextCapped };
 }
 
 export const piAdapter = {
@@ -110,6 +110,7 @@ export const piAdapter = {
   build(ctx) {
     const warnings = new Set();
     let cappedCount = 0;
+    let contextCappedCount = 0;
     const paths = choosePaths(ctx);
     const existingModelsText = ctx.readFile(paths.models);
     let modelsDoc = { $schema: "https://pi.dev/schemas/models.schema.json" };
@@ -148,30 +149,30 @@ export const piAdapter = {
         provider.apiKey = entry.apiKey;
         warnings.add("API Key 会以明文写入 Pi 的 models.json，请勿提交到公开仓库。");
       }
-      if (Object.keys(entry.connection.headers || {}).length) {
-        provider.headers = { ...(existing.headers || {}), ...entry.connection.headers };
-      }
-      const byId = new Map();
-      const existingModels = Array.isArray(existing.models) ? existing.models : [];
-      for (const model of existingModels) {
-        if (model && typeof model.id === "string") byId.set(model.id, model);
-      }
-      for (const model of entry.models) {
+      const headers = mergeHeaders(
+        existing.headers,
+        entry.connection.headers,
+        ctx.managedHeaders?.[entry.providerId],
+      );
+      if (Object.keys(headers).length) provider.headers = headers;
+      else delete provider.headers;
+      provider.models = entry.models.map((model) => {
         const built = buildModel(model, ctx.includeCosts, ctx.limits);
         if (built.capped) cappedCount += 1;
-        byId.set(model.id, { ...(byId.get(model.id) || {}), ...built.entry });
-      }
-      provider.models = [...byId.values()];
+        if (built.contextCapped) contextCappedCount += 1;
+        return built.entry;
+      });
       modelsDoc.providers[entry.providerId] = provider;
     }
 
     if (ctx.options.keyMode === "literal" && ctx.entries.some((entry) => entry.apiKey)) {
       warnings.add("如果 Pi 的 auth.json 中保存了同一提供商的凭据，auth.json 会优先于 models.json 中的 apiKey。");
     }
+    if (contextCappedCount) {
+      warnings.add(`已按最大上下文上限 ${ctx.limits?.maxContext} 截断 ${contextCappedCount} 个模型的 contextWindow。`);
+    }
     if (cappedCount) {
-      warnings.add(
-        `已按最大输出上限 ${ctx.limits?.maxOutput} 截断 ${cappedCount} 个模型；contextWindow 始终写提供商原值（整体窗口）。`,
-      );
+      warnings.add(`已按最大输出上限 ${ctx.limits?.maxOutput} 截断 ${cappedCount} 个模型的 maxTokens。`);
     }
 
     return {
