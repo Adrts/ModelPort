@@ -309,7 +309,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         footer = tk.Frame(sidebar, bg=SIDEBAR)
         footer.pack(side="bottom", fill="x", padx=px(16), pady=(px(8), px(12)))
-        self.version_label = tk.Label(footer, text="v0.1.2", font=mono(8), bg=SIDEBAR, fg=SIDEBAR_MUTED)
+        self.version_label = tk.Label(footer, text="v0.2.0", font=mono(8), bg=SIDEBAR, fg=SIDEBAR_MUTED)
         self.version_label.pack(side="left")
         tk.Label(footer, text="Ctrl+K 命令", font=font(8), bg=SIDEBAR, fg=FAINT).pack(side="right")
 
@@ -799,7 +799,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         if self.mode == "preview" and self._preview_view is not None:
             self.render_review()
         self.render_sidebar_summary()
-        version = self.app_info.get("version") or "0.1.2"
+        version = self.app_info.get("version") or "0.2.0"
         self.version_label.configure(text=f"v{version}")
         self.root.title(f"ModelPort · 模型港  v{version}")
         self.update_status_summary()
