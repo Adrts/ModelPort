@@ -5,8 +5,8 @@
 
 .DESCRIPTION
   Keep in sync with start.cmd and start.sh — same flags and runtime lookup.
-  Launches the Tkinter desktop UI (src/frontend/modelport.py); it starts the local
-  Node.js backend automatically.
+  Launches the Tkinter desktop UI (src/frontend/modelport.py); the local Python
+  backend runs in-process automatically.
 #>
 
 $ErrorActionPreference = "Stop"

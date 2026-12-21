@@ -2,24 +2,22 @@
 # ============================================================
 #  Build a self-contained ModelPort package for Linux x64.
 #
-#  The portable package contains:
-#    - ModelPort + _internal/ : Tkinter desktop UI bundled by PyInstaller
-#    - runtime/node           : bundled Node.js runtime (no Node install needed)
-#    - src/ + package.json    : Node.js backend source files
-#  The target PC needs neither Python nor Node.js.
+#  ModelPort is a pure Python application with zero third-party runtime
+#  dependencies. The portable package contains:
+#    - ModelPort + _internal/ : Tkinter desktop UI and Python backend bundled by PyInstaller
+#    - src/resources/         : JSON schema resource file
+#    - README.md, LICENSE
+#  The target PC needs neither Python nor any other runtime.
 #
 #  Build machine requirements: Python 3.10+ with Tkinter, tar/xz, and
-#  network access (or a local Node.js archive via --node-archive).
-#  PyInstaller is installed into a local .venv/ virtualenv when
-#  not already available.
+#  network access (PyInstaller is installed into a local .venv/ virtualenv
+#  when not already available).
 #
 #  Usage:
-#    ./build-portable.sh [options]
+#    ./build.sh [options]
 #
 #  Options:
 #    --python PATH          Python 3.10+ (with Tkinter) used as build interpreter
-#    --node-version VER     Node.js version to bundle (default: newest LTS)
-#    --node-archive PATH    Local node-vX-linux-x64.tar.xz/.tar.gz to use offline
 #    --name NAME            Output folder / archive name (default: ModelPort-portable-linux-x64)
 #    --dist-dir DIR         Output directory (default: dist)
 #    -h, --help             Show this help
@@ -30,11 +28,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 NAME="ModelPort-portable-linux-x64"
 DIST_DIR="dist"
 PYTHON_BIN="${PYTHON:-}"
-NODE_VERSION=""
-NODE_ARCHIVE=""
 
 usage() {
-    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 fail() {
@@ -48,12 +44,6 @@ while [ "$#" -gt 0 ]; do
         --python)
             [ "$#" -ge 2 ] || fail "--python requires a value"
             PYTHON_BIN="$2"; shift 2 ;;
-        --node-version)
-            [ "$#" -ge 2 ] || fail "--node-version requires a value"
-            NODE_VERSION="${2#v}"; shift 2 ;;
-        --node-archive)
-            [ "$#" -ge 2 ] || fail "--node-archive requires a value"
-            NODE_ARCHIVE="$2"; shift 2 ;;
         --name)
             [ "$#" -ge 2 ] || fail "--name requires a value"
             NAME="$2"; shift 2 ;;
@@ -90,17 +80,6 @@ if ! "$PYTHON_BIN" -c 'import sys, tkinter; assert sys.version_info >= (3, 10)' 
 fi
 echo "[build] Using Python: $PYTHON_BIN ($("$PYTHON_BIN" -c 'import sys; print(sys.version.split()[0])'))"
 
-download_to() {
-    local url="$1" out="$2"
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 3 "$url" -o "$out"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$out" "$url"
-    else
-        fail "curl or wget is required to download Node.js (or use --node-archive)."
-    fi
-}
-
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/modelport-build-XXXXXX")
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
@@ -133,94 +112,49 @@ resolve_tool_python() {
 resolve_tool_python
 echo "[build] Using PyInstaller Python: $TOOL_PYTHON"
 
-# ---- 1. build the Tkinter desktop frontend ------------------------
-echo "[build] Bundling desktop frontend with PyInstaller..."
+# ---- 1. build the Tkinter desktop UI + Python backend -------------
+echo "[build] Bundling desktop app with PyInstaller..."
 pyi_dist="$tmp/pyi-dist"
 pyi_work="$tmp/pyi-build"
 pyi_spec="$tmp/pyi-spec"
 mkdir -p "$pyi_dist" "$pyi_work" "$pyi_spec"
 
 [ -f "$ROOT/src/frontend/icon.png" ] || fail "Missing required file: src/frontend/icon.png"
+[ -d "$ROOT/src/resources" ] || fail "Missing required directory: src/resources"
 
 "$TOOL_PYTHON" -m PyInstaller --noconfirm --clean --windowed --name ModelPort \
     --distpath "$pyi_dist" --workpath "$pyi_work" --specpath "$pyi_spec" \
-    --paths "$ROOT/src/frontend" \
+    --paths "$ROOT/src/frontend" --paths "$ROOT/src" \
     --add-data "$ROOT/src/frontend/icon.png:." \
     --hidden-import theme --hidden-import backend --hidden-import app \
     --hidden-import page_models --hidden-import page_review --hidden-import page_targets \
-    --hidden-import palette --hidden-import dialogs --hidden-import util \
+    --hidden-import dialogs --hidden-import util \
+    --collect-submodules core --collect-submodules server \
     "$ROOT/src/frontend/modelport.py" \
-    || fail "PyInstaller failed to build the desktop frontend."
+    || fail "PyInstaller failed to build the desktop app."
 
 FRONTEND_BUILD="$pyi_dist/ModelPort"
 [ -x "$FRONTEND_BUILD/ModelPort" ] || fail "PyInstaller output is missing the ModelPort executable."
 
-# ---- 2. get node binary -------------------------------------------
-mkdir -p "$tmp/extract"
-if [ -n "$NODE_ARCHIVE" ]; then
-    [ -f "$NODE_ARCHIVE" ] || fail "Node archive not found: $NODE_ARCHIVE"
-    echo "[build] Using local Node.js archive: $NODE_ARCHIVE"
-    archive="$NODE_ARCHIVE"
-    ver="local"
-else
-    if [ -z "$NODE_VERSION" ]; then
-        echo "[build] Looking up the newest Node.js LTS release..."
-        index="$tmp/node-index.json"
-        download_to "https://nodejs.org/dist/index.json" "$index" || fail "Could not download Node.js release index."
-        NODE_VERSION=$("$PYTHON_BIN" -c 'import json, sys; data = json.load(open(sys.argv[1], encoding="utf-8")); print(next(item["version"].lstrip("v") for item in data if item.get("lts")))' "$index") \
-            || fail "Could not determine the current Node.js LTS version."
-    fi
-    ver="$NODE_VERSION"
-    archive="$tmp/node.tar.xz"
-    url="https://nodejs.org/dist/v${ver}/node-v${ver}-linux-x64.tar.xz"
-    echo "[build] Downloading Node.js v$ver (linux-x64)..."
-    echo "        $url"
-    download_to "$url" "$archive" || fail "Failed to download Node.js. Use --node-archive for an offline build."
-fi
-
-echo "[build] Extracting Node.js..."
-case "$archive" in
-    *.tar.xz|*.txz) tar -xJf "$archive" -C "$tmp/extract" ;;
-    *.tar.gz|*.tgz) tar -xzf "$archive" -C "$tmp/extract" ;;
-    *.tar) tar -xf "$archive" -C "$tmp/extract" ;;
-    *) tar -xf "$archive" -C "$tmp/extract" ;;
-esac
-
-node_bin=$(find "$tmp/extract" -type f -path '*/bin/node' | head -n 1)
-[ -n "$node_bin" ] || fail "bin/node not found inside the archive."
-echo "[build] node: $node_bin ($(du -h "$node_bin" | cut -f1))"
-
-# ---- 3. stage the app ---------------------------------------------
-# Layout (ModelPort executable locates runtime/, src/ and package.json next to itself):
+# ---- 2. stage the app ---------------------------------------------
+# Layout (ModelPort executable locates src/resources next to itself):
 #   ModelPort
-#   _internal/       (PyInstaller Python + Tcl/Tk runtime)
-#   runtime/node
-#   src/cli.mjs, src/server, src/core, src/resources
-#   package.json, README.md, LICENSE
+#   _internal/       (PyInstaller Python + Tcl/Tk runtime + core/server modules)
+#   src/resources/modelport.schema.json
+#   README.md, LICENSE
 stage="$tmp/$NAME"
-mkdir -p "$stage/src" "$stage/runtime"
+mkdir -p "$stage/src/resources"
 
 cp -a "$FRONTEND_BUILD/." "$stage/"
 chmod +x "$stage/ModelPort"
 
-cp "$ROOT/src/cli.mjs" "$stage/src/cli.mjs"
-for dir in server core resources; do
-    [ -d "$ROOT/src/$dir" ] || fail "Missing required directory: src/$dir"
-    cp -a "$ROOT/src/$dir" "$stage/src/$dir"
-done
-for file in package.json README.md LICENSE; do
+cp -a "$ROOT/src/resources/." "$stage/src/resources/"
+for file in README.md LICENSE; do
     [ -f "$ROOT/$file" ] || fail "Missing required file: $file"
     cp "$ROOT/$file" "$stage/$file"
 done
 
-cp "$node_bin" "$stage/runtime/node"
-chmod +x "$stage/runtime/node"
-node_root=$(dirname "$(dirname "$node_bin")")
-if [ -f "$node_root/LICENSE" ]; then
-    cp "$node_root/LICENSE" "$stage/runtime/NODE-LICENSE.txt"
-fi
-
-# ---- 4. archive ---------------------------------------------------
+# ---- 3. archive ---------------------------------------------------
 case "$DIST_DIR" in
     /*) out_dir="$DIST_DIR" ;;
     *) out_dir="$ROOT/$DIST_DIR" ;;
@@ -236,4 +170,4 @@ echo ""
 echo "[build] Done."
 echo "        $out_file  ($(du -h "$out_file" | cut -f1))"
 echo "        Extract anywhere, then run ./ModelPort"
-echo "        The target PC needs neither Python nor Node.js."
+echo "        The target PC needs neither Python nor any other runtime."
