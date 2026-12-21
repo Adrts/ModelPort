@@ -341,9 +341,7 @@ adapter = {
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-参数：`-Python`（构建用 Python 3.10+ 带 Tkinter）、`-Name`（输出目录/压缩包名，默认 `ModelPort-portable-win-x64`）、`-DistDir`（默认 `dist`）。
-
-流程：定位 Python 并校验 `tkinter` → 在 `.venv` 安装/复用 PyInstaller → PyInstaller `--windowed --name ModelPort` 打包 `modelport/__main__.py`（`--paths <项目根>`、`--add-data modelport/resources;modelport/resources`、`--collect-submodules modelport`）→ 组织包目录 `ModelPort.exe` + `_internal/`（含 `modelport` 包、UI、后端与资源）+ `README.md/LICENSE` → 压缩 zip。
+脚本无参数：优先使用项目 `.venv` 中的 Python，否则使用 `python`；需预先安装 PyInstaller（`pip install pyinstaller`）。流程：校验 `PyInstaller`/`tkinter` → PyInstaller `--windowed --name ModelPort` 打包 `modelport/__main__.py`（`--paths <项目根>`、`--add-data modelport/resources;modelport/resources`、`--collect-submodules modelport`）→ 组装 `ModelPort.exe` + `_internal/`（含 `modelport` 包、UI、后端与资源）+ `README.md/LICENSE` → 输出 `dist/ModelPort-portable-win-x64.zip`。
 
 ### Linux x64（`build.sh`）
 
@@ -351,7 +349,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ./build.sh
 ```
 
-参数：`--python`、`--name`、`--dist-dir`。产物 `ModelPort` + `_internal/`（含 `modelport` 包与资源）+ `README.md/LICENSE`，打包为 `.tar.gz`。仅支持 Linux x86_64；PyInstaller 依赖构建机 glibc。
+脚本无参数：优先使用 `.venv/bin/python`，否则 `python3`；需预先安装 PyInstaller。产物 `ModelPort` + `_internal/`（含 `modelport` 包与资源）+ `README.md/LICENSE`，输出 `dist/ModelPort-portable-linux-x64.tar.gz`。仅支持 Linux x86_64；PyInstaller 依赖构建机 glibc。
 
 ### 运行时查找规则
 
