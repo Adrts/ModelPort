@@ -1,4 +1,4 @@
-"""Preview mode: summary, file list, diff viewer and apply bar."""
+"""Preview & apply page: summary, file list, diff viewer and apply bar."""
 from __future__ import annotations
 
 import tkinter as tk
@@ -16,17 +16,23 @@ from theme import (
     CODE_BG,
     CODE_TEXT,
     DANGER,
+    DIFF_ADD_BG,
+    DIFF_ADD_FG,
+    DIFF_DEL_BG,
+    DIFF_DEL_FG,
+    DIFF_HUNK_BG,
+    DIFF_HUNK_FG,
     FAINT,
     MUTED,
     TEXT,
     WARNING,
     WARNING_SOFT,
+    Tooltip,
     card,
     font,
-    label,
     mono,
-    primary_button,
     px,
+    primary_button,
     secondary_button,
     small_button,
 )
@@ -37,31 +43,25 @@ STATUS_LABELS = {"new": "新建", "update": "更新", "unchanged": "无变化"}
 
 class ReviewMixin:
     def build_preview_workspace(self, parent):
-        parent.configure(bg=BG)
+        parent.configure(style="TFrame")
         parent.grid_rowconfigure(3, weight=1)
         parent.grid_columnconfigure(0, weight=1)
 
         head = tk.Frame(parent, bg=BG)
-        head.grid(row=0, column=0, sticky="ew", padx=px(22), pady=(px(16), px(10)))
+        head.grid(row=0, column=0, sticky="ew", pady=(0, px(10)))
         head.grid_columnconfigure(0, weight=1)
-        hleft = tk.Frame(head, bg=BG)
-        hleft.grid(row=0, column=0, sticky="w")
-        tk.Label(hleft, text="预览与应用", font=font(16, True), bg=BG, fg=TEXT, anchor="w").pack(anchor="w")
-        self.preview_subtitle_label = tk.Label(
-            hleft,
-            text="检查差异后写入；预览中的密钥已打码，写入前可自动备份现有文件。",
-            font=font(9), bg=BG, fg=MUTED, anchor="w", justify="left", wraplength=px(480),
+        tk.Label(head, text="预览与应用", font=font(15, True), bg=BG, fg=TEXT, anchor="w").grid(
+            row=0, column=0, sticky="w"
         )
-        self.preview_subtitle_label.pack(anchor="w", pady=(px(3), 0))
-        hleft.bind("<Configure>", lambda e: self.preview_subtitle_label.configure(wraplength=max(px(120), e.width)))
         hactions = tk.Frame(head, bg=BG)
         hactions.grid(row=0, column=1, sticky="e", padx=(px(12), 0))
-        self.back_to_workspace_btn = secondary_button(hactions, "← 返回模型工作区", self.show_workspace_view)
+        self.back_to_workspace_btn = secondary_button(hactions, "← 返回模型选择", self.show_workspace_view)
         self.back_to_workspace_btn.pack(side="left", padx=(0, px(6)))
         self.regenerate_btn = secondary_button(hactions, "重新生成", self._regenerate_plan)
         self.regenerate_btn.pack(side="left")
 
         self.backup_var = tk.BooleanVar(value=True)
+
         self.apply_banner = tk.Frame(parent, bg=ACCENT_SOFT, highlightbackground=ACCENT, highlightthickness=1)
         self.apply_banner_label = tk.Label(
             self.apply_banner,
@@ -74,40 +74,16 @@ class ReviewMixin:
             lambda e: self.apply_banner_label.configure(wraplength=max(px(120), e.width - px(28))),
         )
 
-        # summary tiles
-        self.review_summary = tk.Frame(parent, bg=BG)
-        self.review_summary.grid(row=2, column=0, sticky="ew", padx=px(22), pady=(0, px(8)))
-        self.summary_tiles = {}
-        specs = [
-            ("total", "个文件", TEXT),
-            ("new", "新建", ACCENT_DARK),
-            ("update", "更新", WARNING),
-            ("unchanged", "无变化", MUTED),
-            ("errors", "目标失败", DANGER),
-        ]
-        for key, text, color in specs:
-            tile = tk.Frame(
-                self.review_summary, bg=CARD, highlightbackground=BORDER, highlightthickness=1,
-                padx=px(10), pady=px(4),
-            )
-            value_label = tk.Label(tile, text="0", font=mono(11, True), bg=CARD, fg=color)
-            value_label.pack(side="left")
-            text_label = tk.Label(tile, text=" " + text, font=font(8), bg=CARD, fg=MUTED)
-            text_label.pack(side="left")
-            self.summary_tiles[key] = (tile, value_label)
-        self.summary_placeholder = tk.Label(
-            self.review_summary, text="尚未生成预览", font=font(9), bg=BG, fg=FAINT,
-        )
+        summary_row = tk.Frame(parent, bg=BG)
+        summary_row.grid(row=2, column=0, sticky="ew", pady=(0, px(8)))
+        self.summary_label = tk.Label(summary_row, text="尚未生成预览", font=font(9), bg=BG, fg=FAINT, anchor="w")
+        self.summary_label.pack(side="left")
 
-        # split area
         split_holder = tk.Frame(parent, bg=BG)
-        split_holder.grid(row=3, column=0, sticky="nsew", padx=px(22), pady=(0, 0))
+        split_holder.grid(row=3, column=0, sticky="nsew")
         split_holder.grid_rowconfigure(0, weight=1)
         split_holder.grid_columnconfigure(0, weight=1)
-        self.paned = tk.PanedWindow(
-            split_holder, orient="horizontal", bg=BG, sashwidth=px(6), bd=0,
-            sashrelief="flat", showhandle=False,
-        )
+        self.paned = ttk.Panedwindow(split_holder, orient="horizontal")
         self.paned.grid(row=0, column=0, sticky="nsew")
 
         # ---------------- left: file list
@@ -116,25 +92,27 @@ class ReviewMixin:
         left.grid_columnconfigure(0, weight=1)
         thead = tk.Frame(left, bg=CARD)
         thead.grid(row=0, column=0, sticky="ew", padx=px(12), pady=(px(10), px(8)))
-        label(thead, "将写入的文件", 10, TEXT, True, bg=CARD).pack(anchor="w")
-        self.file_list_sub_label = label(thead, "等待生成…", 8, MUTED, bg=CARD, wraplength=px(280))
-        self.file_list_sub_label.pack(anchor="w", pady=(px(2), 0))
+        tk.Label(thead, text="将写入的文件", font=font(10, True), bg=CARD, fg=TEXT, anchor="w").pack(anchor="w")
+        self.file_list_sub_label = tk.Label(
+            thead, text="", font=font(8), bg=CARD, fg=MUTED, anchor="w", justify="left",
+            wraplength=px(300),
+        )
 
-        tree_wrap = tk.Frame(left, bg=BORDER, padx=1, pady=1)
+        tree_wrap = tk.Frame(left, bg=CARD)
         tree_wrap.grid(row=1, column=0, sticky="nsew", padx=px(10))
         tree_wrap.grid_rowconfigure(0, weight=1)
         tree_wrap.grid_columnconfigure(0, weight=1)
         self.files_tree = ttk.Treeview(
-            tree_wrap, columns=("status", "name", "path"), show="headings", selectmode="browse",
+            tree_wrap, columns=("status", "target", "file"), show="headings", selectmode="browse",
         )
-        for col, text, width, stretch in [
-            ("status", "状态", 52, False),
-            ("name", "文件", 170, False),
-            ("path", "路径", 130, True),
+        for col, text, width, min_w, stretch, anchor in [
+            ("status", "状态", 44, 42, False, "w"),
+            ("target", "目标", 120, 108, False, "w"),
+            ("file", "文件", 150, 90, True, "w"),
         ]:
-            self.files_tree.heading(col, text=text, anchor="w")
+            self.files_tree.heading(col, text=text, anchor=anchor)
             self.files_tree.column(
-                col, width=px(width), minwidth=px(width), stretch=stretch, anchor="w",
+                col, width=px(width), minwidth=px(min_w), stretch=stretch, anchor=anchor,
             )
         self.files_tree.grid(row=0, column=0, sticky="nsew")
         for status, color in [("new", ACCENT_DARK), ("update", WARNING), ("unchanged", BLUE), ("error", DANGER)]:
@@ -143,9 +121,6 @@ class ReviewMixin:
         fvbar = ttk.Scrollbar(tree_wrap, orient="vertical", command=self.files_tree.yview)
         self.files_tree.configure(yscrollcommand=fvbar.set)
         fvbar.grid(row=0, column=1, sticky="ns")
-        fhbar = ttk.Scrollbar(tree_wrap, orient="horizontal", command=self.files_tree.xview)
-        self.files_tree.configure(xscrollcommand=fhbar.set)
-        fhbar.grid(row=1, column=0, sticky="ew")
 
         self.plan_warnings_label = tk.Label(
             left, text="", font=font(8), bg=CARD, fg=WARNING, anchor="w", justify="left",
@@ -162,39 +137,53 @@ class ReviewMixin:
 
         # ---------------- right: preview
         right = card(self.paned)
+        right.grid_rowconfigure(1, weight=1)
+        right.grid_columnconfigure(0, weight=1)
         phead = tk.Frame(right, bg=CARD)
-        phead.pack(fill="x", padx=px(12), pady=(px(9), px(6)))
+        phead.grid(row=0, column=0, sticky="ew", padx=px(12), pady=(px(10), px(6)))
         phead.grid_columnconfigure(0, weight=1)
         self.preview_path_label = tk.Label(
             phead, text="—", font=mono(9), bg=CARD, fg=TEXT, anchor="w", justify="left",
-            wraplength=px(300),
+            wraplength=px(360),
         )
         self.preview_path_label.grid(row=0, column=0, sticky="ew")
-        file_actions = tk.Frame(phead, bg=CARD)
-        file_actions.grid(row=1, column=0, sticky="w", pady=(px(5), 0))
-        small_button(file_actions, "复制", self._copy_preview).pack(side="left", padx=(0, px(4)))
-        small_button(file_actions, "显示密钥", self._reveal_file).pack(side="left", padx=(0, px(4)))
-        small_button(file_actions, "导出文件", self._export_file).pack(side="left", padx=(0, px(4)))
-        view_actions = tk.Frame(phead, bg=CARD)
-        view_actions.grid(row=2, column=0, sticky="w", pady=(px(4), 0))
-        self.view_diff_btn = self._toggle_button(view_actions, "差异", lambda: self._set_view_mode("diff"))
-        self.view_diff_btn.pack(side="left", padx=(0, px(3)))
-        self.view_full_btn = self._toggle_button(view_actions, "完整", lambda: self._set_view_mode("full"))
-        self.view_full_btn.pack(side="left")
-
-        self.preview_warning_label = tk.Label(
-            right, text="", font=font(8), bg=WARNING_SOFT, fg=WARNING,
-            anchor="w", justify="left", wraplength=px(300), padx=px(8), pady=px(5),
+        controls_row = tk.Frame(phead, bg=CARD)
+        controls_row.grid(row=1, column=0, sticky="ew", pady=(px(6), 0))
+        view_actions = tk.Frame(controls_row, bg=CARD)
+        view_actions.pack(side="left")
+        self.view_mode_var = tk.StringVar(value=self.view_mode)
+        self.view_diff_btn = ttk.Radiobutton(
+            view_actions, text="差异", value="diff", variable=self.view_mode_var,
+            command=self._on_view_mode_change, style="Card.TRadiobutton",
         )
-        # Reserve the notes strip before the expanding code view so it is never squeezed out.
-        self.preview_notes_label = label(right, "", 8, FAINT, bg=CARD, wraplength=px(300))
-        self.preview_notes_label.pack(side="bottom", fill="x", padx=px(12), pady=(0, px(8)))
+        self.view_diff_btn.pack(side="left")
+        self.view_full_btn = ttk.Radiobutton(
+            view_actions, text="完整内容", value="full", variable=self.view_mode_var,
+            command=self._on_view_mode_change, style="Card.TRadiobutton",
+        )
+        self.view_full_btn.pack(side="left", padx=(px(8), 0))
+        self.hint_btn = small_button(controls_row, "提示与说明", self._open_hints_dialog)
+        self.hint_btn.pack(side="right")
+        self._hints_payload = None
+        self._hint_btn_visible = False
+        file_actions = tk.Frame(phead, bg=CARD)
+        file_actions.grid(row=2, column=0, sticky="e", pady=(px(4), 0))
+        copy_btn = small_button(file_actions, "复制", self._copy_preview)
+        copy_btn.pack(side="left", padx=(0, px(4)))
+        reveal_btn = small_button(file_actions, "显示密钥", self._reveal_file)
+        reveal_btn.pack(side="left", padx=(0, px(4)))
+        export_btn = small_button(file_actions, "导出", self._export_file)
+        export_btn.pack(side="left")
+        Tooltip(copy_btn, "复制打码后的预览内容")
+        Tooltip(reveal_btn, "临时显示包含真实密钥的完整内容")
+        Tooltip(export_btn, "把完整配置导出到文件")
+
         self.code_wrap = tk.Frame(right, bg=BORDER, padx=1, pady=1)
-        self.code_wrap.pack(fill="both", expand=True, padx=px(12), pady=(0, px(8)))
+        self.code_wrap.grid(row=1, column=0, sticky="nsew", padx=px(12), pady=(0, px(10)))
         self.code_wrap.grid_rowconfigure(0, weight=1)
         self.code_wrap.grid_columnconfigure(0, weight=1)
         self.code_text = tk.Text(
-            self.code_wrap, bg=CODE_BG, fg=CODE_TEXT, insertbackground=CODE_TEXT,
+            self.code_wrap, bg=CODE_BG, fg=CODE_TEXT, insertbackground=TEXT,
             font=mono(9), relief="flat", bd=0, wrap="none", state="disabled",
             width=20, height=8,
         )
@@ -205,74 +194,152 @@ class ReviewMixin:
         vbar.grid(row=0, column=1, sticky="ns")
         hbar.grid(row=1, column=0, sticky="ew")
         self.code_text.tag_configure("plain", foreground=CODE_TEXT)
-        self.code_text.tag_configure("muted", foreground="#7B8A9C")
-        self.code_text.tag_configure("add", foreground="#A7F3D0", background="#143126")
-        self.code_text.tag_configure("del", foreground="#FFB4B4", background="#3B1D22")
-        self.code_text.tag_configure("hunk", foreground="#93C5FD", background="#172A44")
-        self.code_text.tag_configure("header", foreground="#8B9CAD")
+        self.code_text.tag_configure("muted", foreground=FAINT)
+        self.code_text.tag_configure("add", foreground=DIFF_ADD_FG, background=DIFF_ADD_BG)
+        self.code_text.tag_configure("del", foreground=DIFF_DEL_FG, background=DIFF_DEL_BG)
+        self.code_text.tag_configure("hunk", foreground=DIFF_HUNK_FG, background=DIFF_HUNK_BG)
+        self.code_text.tag_configure("header", foreground=MUTED)
 
         def _wrap_right(event):
-            wrap = max(px(120), event.width - px(24))
-            self.preview_path_label.configure(wraplength=wrap)
-            self.preview_notes_label.configure(wraplength=wrap)
-            self.preview_warning_label.configure(wraplength=max(px(100), event.width - px(40)))
+            self.preview_path_label.configure(wraplength=max(px(120), event.width - px(24)))
 
         right.bind("<Configure>", _wrap_right)
 
-        self.paned.add(left, minsize=px(300), width=px(380))
-        self.paned.add(right, minsize=px(420))
+        self.paned.add(left, weight=0)
+        self.paned.add(right, weight=1)
 
         # ---------------- apply bar
         bar = card(parent)
-        bar.grid(row=4, column=0, sticky="ew", padx=px(22), pady=(px(10), px(14)))
+        bar.grid(row=4, column=0, sticky="ew", pady=(px(10), 0))
         binn = tk.Frame(bar, bg=CARD)
         binn.pack(fill="x", padx=px(12), pady=px(8))
-        check = tk.Checkbutton(
-            binn, text="写入前备份现有文件", variable=self.backup_var, command=self._on_backup_toggle,
-            font=font(9), bg=CARD, activebackground=CARD, fg=TEXT, selectcolor=CARD,
-            highlightthickness=0, bd=0, cursor="hand2",
-        )
-        check.pack(side="left")
+        ttk.Checkbutton(
+            binn, text="写入前备份现有文件", variable=self.backup_var,
+            command=self._on_backup_toggle, style="Card.TCheckbutton",
+        ).pack(side="left")
         right_actions = tk.Frame(binn, bg=CARD)
         right_actions.pack(side="right")
-        self.apply_note_label = label(right_actions, "尚未生成计划", 8, FAINT, bg=CARD)
+        self.apply_note_label = tk.Label(right_actions, text="", font=font(8), bg=CARD, fg=FAINT)
         self.apply_note_label.pack(side="left", padx=(0, px(10)))
         self.apply_btn = primary_button(right_actions, "应用配置", self.apply_plan_async, state="disabled")
         self.apply_btn.pack(side="right")
 
         self._preview_cache_key = None
         self._preview_cache_sig = None
+        self._sash_ready = False
+        self._last_sash_width = 0
+        self.paned.bind("<Configure>", self._on_paned_configure)
         self.render_review()
 
-    def _toggle_button(self, parent, text, command):
-        return tk.Button(
-            parent, text=text, command=command, font=mono(8, True), bg=CARD, fg=MUTED,
-            activebackground=ACCENT_SOFT, activeforeground=ACCENT_DARK, relief="flat", bd=0,
-            highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
-            padx=px(8), pady=px(3), cursor="hand2",
-        )
+    # ------------------------------------------------------------------ layout helpers
+    def _set_sash_pos(self, pos):
+        try:
+            width = self.paned.winfo_width()
+            if width <= px(200):
+                return
+            min_left = px(310)
+            min_right = px(340)
+            low = min_left if width - min_right >= min_left else max(px(160), int(width * 0.35))
+            high = max(low, width - min_right)
+            clamped = max(low, min(high, pos))
+            self.paned.sashpos(0, clamped)
+            self._sash_ready = True
+        except tk.TclError:
+            pass
+
+    def _on_paned_configure(self, event):
+        width = event.width
+        if width <= px(200):
+            return
+        old = self._last_sash_width
+        if width == old:
+            return
+        self._last_sash_width = width
+        ratio = 0.40
+        if old > 0 and self._sash_ready:
+            try:
+                current = self.paned.sashpos(0)
+                if old > 0:
+                    ratio = max(0.28, min(0.46, current / old))
+            except tk.TclError:
+                pass
+        target = int(width * ratio)
+        self.root.after_idle(lambda p=target: self._set_sash_pos(p))
+
+    def _init_review_sash(self):
+        if self._sash_ready:
+            return
+        try:
+            width = self.paned.winfo_width()
+        except tk.TclError:
+            return
+        if width <= px(200):
+            self.root.after(80, self._init_review_sash)
+            return
+        self._last_sash_width = width
+        self._set_sash_pos(int(width * 0.40))
 
     # ------------------------------------------------------------------ summary
-    def _update_summary_tiles(self, summary):
-        for tile, _lbl in self.summary_tiles.values():
-            tile.pack_forget()
+    def _update_summary(self, summary):
         if not summary:
-            self.summary_placeholder.pack(side="left")
+            self.summary_label.configure(text="尚未生成预览", fg=FAINT)
             return
-        self.summary_placeholder.pack_forget()
-        values = {
-            "total": summary.get("total", 0),
-            "new": summary.get("new", 0),
-            "update": summary.get("update", 0),
-            "unchanged": summary.get("unchanged", 0),
-            "errors": summary.get("errors", 0),
-        }
-        for key in ("total", "new", "update", "unchanged", "errors"):
-            if key == "errors" and not values["errors"]:
-                continue
-            tile, value_label = self.summary_tiles[key]
-            value_label.configure(text=str(values.get(key, 0)))
-            tile.pack(side="left", padx=(0, px(5)))
+        total = summary.get("total", 0)
+        new = summary.get("new", 0)
+        update = summary.get("update", 0)
+        unchanged = summary.get("unchanged", 0)
+        errors = summary.get("errors", 0)
+        parts = [f"共 {total} 个文件"]
+        if new:
+            parts.append(f"新建 {new}")
+        if update:
+            parts.append(f"更新 {update}")
+        if unchanged:
+            parts.append(f"无变化 {unchanged}")
+        if errors:
+            parts.append(f"目标失败 {errors}")
+        self.summary_label.configure(text="  ·  ".join(parts), fg=TEXT)
+
+    def _set_file_list_message(self, text):
+        if text:
+            self.file_list_sub_label.configure(text=text)
+            if not self.file_list_sub_label.winfo_ismapped():
+                self.file_list_sub_label.pack(anchor="w", pady=(px(2), 0))
+        elif self.file_list_sub_label.winfo_ismapped():
+            self.file_list_sub_label.pack_forget()
+
+    def _set_hints(self, payload):
+        self._hints_payload = payload
+        total = 0
+        if payload:
+            total = len(payload.get("warnings") or []) + len(payload.get("notes") or [])
+        if not payload or total == 0:
+            if self._hint_btn_visible:
+                self.hint_btn.pack_forget()
+                self._hint_btn_visible = False
+            return
+        warnings = payload.get("warnings") or []
+        notes = payload.get("notes") or []
+        if warnings and notes:
+            label_text = f"⚠ {len(warnings)} 条提示 · {len(notes)} 条说明"
+        elif warnings:
+            label_text = f"⚠ {len(warnings)} 条提示"
+        else:
+            label_text = f"说明 {len(notes)}"
+        self.hint_btn.configure(text=label_text)
+        if not self._hint_btn_visible:
+            self.hint_btn.pack(side="right")
+            self._hint_btn_visible = True
+
+    def _open_hints_dialog(self):
+        data = self._hints_payload
+        if not data:
+            return
+        from dialogs import HintsDialog
+
+        HintsDialog(
+            self, data.get("path", ""), data.get("warnings") or [], data.get("notes") or [], data.get("meta", "")
+        )
 
     # ------------------------------------------------------------------ rendering
     def active_file(self):
@@ -285,52 +352,57 @@ class ReviewMixin:
         return files[0]
 
     def render_review(self):
+        if not self._sash_ready:
+            self.root.after(80, self._init_review_sash)
         if self.applied_results:
             results = self.applied_results.get("results") or []
             applied = [r for r in results if r.get("applied")]
             failed = [
                 r for r in results if r.get("error") or (not r.get("applied") and r.get("reason") != "内容未变化")
             ]
-            backups = [r for r in applied if r.get("backup")]
-            parts = [f"已写入 {len(applied)} 个文件"]
-            if failed:
-                parts.append(f"{len(failed)} 个失败")
-            lines = [" · ".join(parts)]
-            if backups:
-                names = [
-                    str((r.get("backup") or {}).get("displayPath") or (r.get("backup") or {}).get("originalPath") or "")
-                    for r in backups[:3]
-                ]
-                lines.append("备份：" + "、".join(n for n in names if n) + (" 等" if len(backups) > 3 else ""))
-            elif not self.backup_var.get():
-                lines.append("未开启备份，或没有已存在的文件。")
+            lines = [f"已写入 {len(applied)} 个文件" + (f" · {len(failed)} 个失败" if failed else "")]
             if failed:
                 lines.append("失败：" + "；".join(str(r.get("error") or "未知错误") for r in failed[:3]))
-            lines.append("多数智能体会在下次启动或 /reload 后读取新配置。")
             self.apply_banner_label.configure(text="\n".join(lines))
             if not self.apply_banner.winfo_ismapped():
-                self.apply_banner.grid(row=1, column=0, sticky="ew", padx=px(22), pady=(0, px(8)))
+                self.apply_banner.grid(row=1, column=0, sticky="ew", pady=(0, px(8)))
         else:
             self.apply_banner.grid_remove()
 
         if not self.plan:
-            self._update_summary_tiles(None)
+            creating = bool(getattr(self, "creating_plan", False))
+            if creating:
+                self.summary_label.configure(text="正在生成配置预览…", fg=MUTED)
+                list_text = "正在计算差异…"
+                hint_lines = ["正在生成配置预览…", "", "正在根据已选模型与导出目标计算差异，请稍候。"]
+            else:
+                self._update_summary(None)
+                selected = self.selected_total()
+                usable = sum(1 for target in self.targets if self.target_effective(target))
+                if selected == 0:
+                    list_text = "还没有选择模型"
+                    hint_lines = ["尚未生成预览", "", "请先到「1 模型选择」页签勾选要导出的模型。"]
+                elif usable == 0:
+                    list_text = "还没有可写入的目标"
+                    hint_lines = ["尚未生成预览", "", "请先到「2 导出目标」页签勾选至少一个与所选协议兼容的目标。"]
+                else:
+                    list_text = "等待生成预览"
+                    hint_lines = ["尚未生成预览", "", "点击「2 导出目标」页底部的「生成配置预览」，或直接切换到本页签自动生成。"]
             for iid in self.files_tree.get_children():
                 self.files_tree.delete(iid)
-            self.file_list_sub_label.configure(text="等待生成…")
+            self._set_file_list_message(list_text)
             self.plan_warnings_label.configure(text="")
             self.preview_path_label.configure(text="—")
             self._preview_cache_key = None
-            self._set_code_text([("生成预览后显示…", "muted")])
-            self.preview_warning_label.pack_forget()
-            self.preview_notes_label.configure(text="")
+            self._set_code_text([(line, "muted") for line in hint_lines])
+            self._set_hints(None)
             self.apply_btn.configure(state="disabled", text="应用配置")
-            self.apply_note_label.configure(text="尚未生成计划")
+            self.apply_note_label.configure(text="")
             self._update_view_toggle()
             return
 
         plan = self.plan
-        self._update_summary_tiles(plan.get("summary") or {})
+        self._update_summary(plan.get("summary") or {})
         files = plan.get("files") or []
         if not self.active_file_id or not any(f.get("id") == self.active_file_id for f in files):
             self.active_file_id = files[0].get("id") if files else None
@@ -351,12 +423,12 @@ class ReviewMixin:
                     iid=fid,
                     values=(
                         STATUS_LABELS.get(status, status),
-                        f"{f.get('targetName', '')} · {basename(f.get('path', ''))}",
-                        f.get("displayPath") or f.get("path") or "",
+                        str(f.get("targetName") or ""),
+                        basename(f.get("path", "")) or str(f.get("displayPath") or ""),
                     ),
                     tags=(status if status in ("new", "update", "unchanged") else "error",),
                 )
-        self.file_list_sub_label.configure(text=f"{len(files)} 个文件 · 预览中的密钥已打码")
+        self._set_file_list_message("")
         if self.active_file_id and self.files_tree.exists(self.active_file_id):
             if tuple(self.files_tree.selection()) != (self.active_file_id,):
                 self.files_tree.selection_set(self.active_file_id)
@@ -379,25 +451,26 @@ class ReviewMixin:
         pending = sum(1 for f in files if f.get("status") != "unchanged")
         if self.plan_applied:
             self.apply_btn.configure(state="disabled", text="已应用")
-            self.apply_note_label.configure(text="本次计划已写入；重新生成可再次应用。")
+            self.apply_note_label.configure(text="")
         else:
             self.apply_btn.configure(state="normal" if pending > 0 else "disabled", text=f"应用 {pending} 个文件")
             self._update_apply_note()
 
     def _update_view_toggle(self):
-        for btn, mode in ((self.view_diff_btn, "diff"), (self.view_full_btn, "full")):
-            active = self.view_mode == mode
-            btn.configure(
-                bg=ACCENT_SOFT if active else CARD,
-                fg=ACCENT_DARK if active else MUTED,
-                highlightbackground=ACCENT if active else BORDER,
-            )
+        try:
+            if self.view_mode_var.get() != self.view_mode:
+                self.view_mode_var.set(self.view_mode)
+        except tk.TclError:
+            pass
 
     def _update_apply_note(self):
         if not self.plan or self.plan_applied:
             return
         pending = sum(1 for f in (self.plan.get("files") or []) if f.get("status") != "unchanged")
-        suffix = "，并备份现有文件" if self.backup_var.get() else "，不备份"
+        if pending <= 0:
+            self.apply_note_label.configure(text="")
+            return
+        suffix = "，并备份原文件" if self.backup_var.get() else "，不备份"
         self.apply_note_label.configure(text=f"将写入 {pending} 个文件{suffix}")
 
     def _on_backup_toggle(self):
@@ -406,24 +479,27 @@ class ReviewMixin:
     def render_preview(self, file):
         if not file:
             self.preview_path_label.configure(text="—")
-            self.preview_warning_label.pack_forget()
             self._set_code_text([("选择一个文件查看内容…", "muted")])
-            self.preview_notes_label.configure(text="")
+            self._set_hints(None)
             self._update_view_toggle()
             self._preview_cache_key = None
             return
-        self.preview_path_label.configure(text=file.get("displayPath") or "—")
+        display_path = file.get("displayPath") or file.get("path") or "—"
+        self.preview_path_label.configure(text=display_path)
         warnings = []
         for item in file.get("warnings") or []:
             text = str(item)
             if text not in warnings:
                 warnings.append(text)
-        if warnings:
-            self.preview_warning_label.configure(text="\n".join("⚠ " + w for w in warnings[:4]))
-            if not self.preview_warning_label.winfo_ismapped():
-                self.preview_warning_label.pack(fill="x", padx=px(12), pady=(0, px(8)), before=self.code_wrap)
-        else:
-            self.preview_warning_label.pack_forget()
+        notes = [str(note) for note in (file.get("notes") or []) if str(note).strip()]
+        size_kb = float(file.get("size") or 0) / 1024.0
+        meta = f"大小 {size_kb:.1f} KB · 格式 {file.get('format', 'text')}"
+        self._set_hints({
+            "path": display_path,
+            "warnings": warnings,
+            "notes": notes,
+            "meta": meta,
+        })
         cache_key = (self.plan.get("id") if self.plan else None, file.get("id"), self.view_mode)
         if cache_key != self._preview_cache_key:
             self._preview_cache_key = cache_key
@@ -446,10 +522,6 @@ class ReviewMixin:
                             tag = "del"
                     lines.append((line, tag))
                 self._set_code_text(lines)
-        notes = ["✓ " + str(note) for note in (file.get("notes") or [])]
-        size_kb = float(file.get("size") or 0) / 1024.0
-        notes.append(f"大小 {size_kb:.1f} KB · 格式 {file.get('format', 'text')}")
-        self.preview_notes_label.configure(text="\n".join(notes))
         self._update_view_toggle()
 
     def _set_code_text(self, lines):
@@ -468,15 +540,16 @@ class ReviewMixin:
         self.active_file_id = sel[0]
         self.render_preview(self.active_file())
 
-    def _set_view_mode(self, mode):
-        if self.view_mode == mode:
+    def _on_view_mode_change(self):
+        mode = self.view_mode_var.get()
+        if mode not in ("diff", "full") or mode == self.view_mode:
             return
         self.view_mode = mode
         self.render_preview(self.active_file())
 
     def _regenerate_plan(self):
         if self.selected_total() == 0:
-            self.flash_status("先在模型工作区选择至少一个模型。", True)
+            self.flash_status("先在「模型选择」勾选至少一个模型。", True)
             return
         self.create_plan_async(None)
 
@@ -510,6 +583,8 @@ class ReviewMixin:
         self.creating_plan = True
         self._busy_button(self.to_review_btn, True, "生成中…")
         self.flash_status("正在生成配置预览…", hold=30)
+        if self.mode == "preview":
+            self.render_review()
 
         def ok(data):
             self.creating_plan = False
@@ -528,6 +603,8 @@ class ReviewMixin:
         def fail(exc):
             self.creating_plan = False
             self._busy_button(self.to_review_btn, False)
+            if self.mode == "preview":
+                self.render_review()
             self.flash_status("生成失败：" + str(exc), True, hold=6)
             self.show_error("生成失败", str(exc))
 

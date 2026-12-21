@@ -4,7 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyOverrides, validateOverrides } from "../core/enrich.mjs";
 import { PROTOCOLS } from "../core/adapters/shared.mjs";
-import { scanExistingConfigs } from "../core/importers.mjs";
 import {
   configFromState,
   configPaths as configFilePaths,
@@ -34,7 +33,6 @@ const RESERVED_PROVIDER_IDS = new Set([
   "amazon-bedrock-runtime",
   "gcp",
 ]);
-const IMPORT_CACHE_MS = 10 * 60 * 1000;
 
 function validateProtocol(value) {
   if (!PROTOCOLS[value]) throw new UserError("不支持的协议类型。", { code: "invalid_protocol" });
@@ -108,7 +106,6 @@ function serializeConnection(connection, vault, env = process.env) {
     keyEnv: connection.keyEnv || "",
     hasKey: stored || Boolean(envKey),
     keyHint: stored ? vault.hint(connection.id) : envKey ? `$${connection.keyEnv}` : "",
-    source: connection.source || "manual",
     createdAt: connection.createdAt,
     updatedAt: connection.updatedAt,
     lastDiscovery: connection.lastDiscovery || null,
@@ -116,13 +113,6 @@ function serializeConnection(connection, vault, env = process.env) {
     models,
     modelCount: models.length,
   };
-}
-
-function connectionMatches(connection, candidate) {
-  return (
-    connection.protocol === candidate.protocol &&
-    normalizeBaseUrl(connection.baseUrl).toLowerCase() === normalizeBaseUrl(candidate.baseUrl).toLowerCase()
-  );
 }
 
 export async function createCore() {
@@ -239,8 +229,6 @@ export async function createCore() {
   const serialize = (connection) => serializeConnection(connection, vault, env);
   const apiKeyFor = (connection) => vault.resolve(connection, env);
 
-  let importCache = null;
-
   async function dispatch(method, pathname, requestBody = {}) {
     let status = 200;
     let payload;
@@ -297,7 +285,6 @@ export async function createCore() {
           headers: input.headers,
           discoverPath: input.discoverPath,
           keyEnv: input.keyEnv,
-          source: "manual",
           createdAt: now,
           updatedAt: now,
           models: [],
@@ -524,88 +511,6 @@ export async function createCore() {
           warnings: normalized.warnings,
           config: configMeta,
         });
-        return;
-      }
-
-      if (method === "GET" && pathname === "/api/import/scan") {
-        const scanned = scanExistingConfigs({ home, env });
-        importCache = { at: Date.now(), candidates: scanned.candidates };
-        const existing = store.get().connections;
-        res.capture(200, {
-          warnings: scanned.warnings,
-          candidates: scanned.candidates.map((candidate) => ({
-            id: candidate.id,
-            source: candidate.source,
-            sourcePath: candidate.sourcePath,
-            sourceLabel: candidate.sourceLabel,
-            label: candidate.label,
-            providerId: candidate.providerId,
-            protocol: candidate.protocol,
-            baseUrl: candidate.baseUrl,
-            keyHint: candidate.keyHint,
-            keyEnv: candidate.keyEnv,
-            hasKey: candidate.hasKey,
-            modelCount: candidate.models.length,
-            models: candidate.models.slice(0, 200),
-            warnings: candidate.warnings,
-            existingId: existing.find((c) => connectionMatches(c, candidate))?.id || null,
-          })),
-          targets: targetSummaries({ home, env, configPaths: paths }),
-        });
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/import") {
-        if (!importCache || Date.now() - importCache.at > IMPORT_CACHE_MS) {
-          throw new UserError("扫描结果已过期，请重新扫描。", { code: "scan_expired", status: 409 });
-        }
-        const body = requestBody;
-        const ids = Array.isArray(body.ids) ? new Set(body.ids) : null;
-        if (!ids || !ids.size) throw new UserError("请选择要导入的提供商。");
-        const imported = [];
-        const skipped = [];
-        for (const candidate of importCache.candidates) {
-          if (!ids.has(candidate.id)) continue;
-          const existing = store.get().connections.find((c) => connectionMatches(c, candidate));
-          if (existing) {
-            skipped.push({ id: candidate.id, label: candidate.label, reason: "已存在相同地址与协议的提供商", existingId: existing.id });
-            continue;
-          }
-          const taken = new Set(store.get().connections.map((c) => c.providerId));
-          const providerId = validateProviderId(candidate.providerId || candidate.label, taken);
-          const id = providerId;
-          const now = nowIso();
-          const connection = {
-            id,
-            label: candidate.label,
-            providerId,
-            protocol: candidate.protocol,
-            baseUrl: normalizeBaseUrl(candidate.baseUrl),
-            headers: candidate.headers || {},
-            discoverPath: "",
-            keyEnv: candidate.keyEnv || "",
-            source: candidate.source,
-            createdAt: now,
-            updatedAt: now,
-            models: candidate.models || [],
-            overrides: {},
-            lastDiscovery: {
-              at: now,
-              endpoint: candidate.sourcePath,
-              count: (candidate.models || []).length,
-              warnings: ["从现有配置导入；建议重新发现以刷新元数据。"],
-            },
-          };
-          // 环境变量引用的配置保持引用，不要把扫描时的当前值快照进 Vault，
-          // 否则后续轮换环境变量会被 Vault 中的旧密钥遮蔽。
-          if (candidate.apiKey && !candidate.keyEnv) await vault.set(id, candidate.apiKey);
-          await store.mutate((state) => {
-            state.connections.push(connection);
-          });
-          imported.push(serialize(connection));
-        }
-        await syncConfig();
-        res.capture(200, { imported, skipped });
         return;
       }
 
