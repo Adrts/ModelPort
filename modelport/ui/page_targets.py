@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
+from typing import TYPE_CHECKING, Any
 
 from .theme import (
     ACCENT_DARK,
@@ -28,6 +29,24 @@ CAP_OPTIONS = [("跟随", "follow"), ("开启", "on"), ("关闭", "off")]
 
 
 class TargetsMixin:
+    if TYPE_CHECKING:
+        root: Any
+        targets: Any
+        capability_modes: Any
+        _protocol_label: Any
+        create_plan_async: Any
+        handle_options_changed: Any
+        invalidate_plan: Any
+        options_for: Any
+        render_sidebar_summary: Any
+        save_ui_prefs: Any
+        schedule_persist_preferences: Any
+        selected_total: Any
+        show_workspace_view: Any
+        target_compat: Any
+        target_effective: Any
+        update_status_summary: Any
+
     def build_targets_page(self, parent):
         parent.configure(style="TFrame")
         parent.grid_columnconfigure(0, weight=1)
@@ -308,11 +327,13 @@ class TargetsMixin:
 
     def _refresh_context_preview(self):
         cap = int(self.limits.get("maxContext") or 0)
-        self.context_preview.configure(text=(f"≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
+        if self.context_preview is not None:
+            self.context_preview.configure(text=(f"≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
 
     def _refresh_max_preview(self):
         cap = int(self.limits.get("maxOutput") or 0)
-        self.max_preview.configure(text=(f"≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
+        if self.max_preview is not None:
+            self.max_preview.configure(text=(f"≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
 
     def _commit_limit(self, key, var, refresh):
         raw = var.get().strip().replace(",", "")

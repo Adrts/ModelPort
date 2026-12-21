@@ -24,3 +24,11 @@ packages = [
 
 [tool.setuptools.package-data]
 "modelport.resources" = ["*.png", "*.json"]
+
+[tool.pyright]
+include = ["modelport", "tests"]
+exclude = [".venv", ".tmp", "dist", "**/__pycache__"]
+pythonVersion = "3.10"
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "standard"

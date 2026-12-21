@@ -7,6 +7,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
+from typing import Any
 
 from . import theme
 from .theme import (
@@ -282,13 +283,14 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         tk.Label(inner, text="当前配置", font=font(8), bg="#F7F9FC", fg=MUTED).pack(anchor="w")
         metrics = tk.Frame(inner, bg="#F7F9FC")
         metrics.pack(fill="x", pady=(px(5), 0))
+        self.side_labels: dict[str, tk.Label] = {}
         for key, text in [("providers", "提供商"), ("models", "已选模型"), ("targets", "写入目标")]:
             col = tk.Frame(metrics, bg="#F7F9FC")
             col.pack(side="left", fill="x", expand=True)
             value = tk.Label(col, text="0", font=mono(11, True), bg="#F7F9FC", fg=TEXT)
             value.pack(anchor="w")
             tk.Label(col, text=text, font=font(8), bg="#F7F9FC", fg=MUTED).pack(anchor="w")
-            setattr(self, f"side_{key}_label", value)
+            self.side_labels[key] = value
 
         footer = tk.Frame(bottom, bg=SIDEBAR)
         footer.pack(fill="x", pady=(px(8), 0))
@@ -437,23 +439,27 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
     def apply_server_preferences(self, prefs):
         prefs = prefs if isinstance(prefs, dict) else {}
-        raw_sel = prefs.get("selection") if isinstance(prefs.get("selection"), dict) else {}
+        raw_sel_obj = prefs.get("selection")
+        raw_sel: dict[str, Any] = raw_sel_obj if isinstance(raw_sel_obj, dict) else {}
         sel = {}
         for conn in self.connections:
             cid = conn.get("id")
-            ids = raw_sel.get(conn.get("providerId")) or raw_sel.get(cid) or []
+            raw_ids = raw_sel.get(conn.get("providerId")) or raw_sel.get(cid) or []
+            ids = raw_ids if isinstance(raw_ids, list) else []
             valid = {m.get("id") for m in (conn.get("models") or []) if m.get("type") == "chat"}
             chosen = {str(i) for i in ids if isinstance(i, str) and i in valid}
             if chosen:
                 sel[cid] = chosen
         self.selection = sel
-        raw_agents = prefs.get("agents") if isinstance(prefs.get("agents"), dict) else {}
+        raw_agents_obj = prefs.get("agents")
+        raw_agents: dict[str, Any] = raw_agents_obj if isinstance(raw_agents_obj, dict) else {}
         options = {}
         for target in self.targets:
             tid = target.get("id")
             defaults = dict(target.get("defaults") or {})
             defaults["enabled"] = False
-            saved = raw_agents.get(tid) if isinstance(raw_agents.get(tid), dict) else {}
+            raw_saved = raw_agents.get(tid)
+            saved: dict[str, Any] = raw_saved if isinstance(raw_saved, dict) else {}
             if isinstance(saved.get("enabled"), bool):
                 defaults["enabled"] = saved["enabled"]
             if saved.get("keyMode"):
@@ -727,9 +733,9 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
     def render_sidebar_summary(self):
         selected = self.selected_total()
         enabled_targets = sum(1 for t in self.targets if self.target_effective(t))
-        self.side_providers_label.configure(text=str(len(self.connections)))
-        self.side_models_label.configure(text=str(selected))
-        self.side_targets_label.configure(text=str(enabled_targets))
+        self.side_labels["providers"].configure(text=str(len(self.connections)))
+        self.side_labels["models"].configure(text=str(selected))
+        self.side_labels["targets"].configure(text=str(enabled_targets))
         self.provider_count_label.configure(text=str(len(self.connections)))
         self.update_status_summary()
 

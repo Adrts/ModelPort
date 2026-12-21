@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+from typing import Any, cast
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -47,9 +48,9 @@ class _MockServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, server_address, handler):
+    def __init__(self, server_address: Any, handler: Any) -> None:
         super().__init__(server_address, handler)
-        self.hits = []
+        self.hits: list[dict[str, Any]] = []
 
 
 class _MockHandler(BaseHTTPRequestHandler):
@@ -91,7 +92,7 @@ class _MockHandler(BaseHTTPRequestHandler):
                 body = json.loads(body_text)
             except (ValueError, TypeError):
                 body = None
-        self.server.hits.append({"method": self.command, "path": path, "body": body})
+        cast(_MockServer, self.server).hits.append({"method": self.command, "path": path, "body": body})
         headers = {key.lower(): value for key, value in self.headers.items()}
         json_response = self._send_json
 
@@ -237,7 +238,7 @@ class _MockHandler(BaseHTTPRequestHandler):
 
 
 class MockProvider:
-    def __init__(self, server):
+    def __init__(self, server: _MockServer) -> None:
         self._server = server
         port = server.server_address[1]
         self.url = f"http://127.0.0.1:{port}"
@@ -259,6 +260,6 @@ class MockProvider:
         self._thread.join(timeout=5)
 
 
-def start_mock_provider():
+def start_mock_provider() -> MockProvider:
     server = _MockServer(("127.0.0.1", 0), _MockHandler)
     return MockProvider(server)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import tkinter as tk
 from tkinter import messagebox, ttk
+from typing import Literal
 
 from . import theme
 from .theme import (
@@ -256,12 +257,13 @@ class BackupsDialog(BaseDialog):
         tree_card.grid_columnconfigure(0, weight=1)
         cols = ("time", "target", "path", "size")
         self.tree = ttk.Treeview(tree_card, columns=cols, show="headings", selectmode="browse")
-        for col, text, width, min_w, anchor, stretch in [
+        columns: list[tuple[str, str, int, int, Literal["w", "e"], bool]] = [
             ("time", "备份时间", 122, 110, "w", False),
             ("target", "目标", 122, 90, "w", False),
             ("path", "原文件路径", 320, 160, "w", True),
             ("size", "大小", 80, 64, "e", False),
-        ]:
+        ]
+        for col, text, width, min_w, anchor, stretch in columns:
             self.tree.heading(col, text=text, anchor=anchor)
             self.tree.column(col, width=px(width), minwidth=px(min_w), stretch=stretch, anchor=anchor)
         self.tree.grid(row=0, column=0, sticky="nsew")

@@ -1,6 +1,8 @@
 """Single source of truth for target metadata shared by core, server and UI."""
 from __future__ import annotations
 
+from typing import Any
+
 from .protocols import PROTOCOLS
 
 PROTOCOL_VALUES = list(PROTOCOLS.keys())
@@ -129,10 +131,10 @@ TARGETS = {
 TARGET_IDS = list(TARGETS.keys())
 
 
-def target_metadata(target_id):
+def target_metadata(target_id: str) -> dict[str, Any]:
     target = TARGETS.get(target_id)
     if not target:
-        return None
+        return {}
     return {
         "id": target["id"],
         "name": target["name"],

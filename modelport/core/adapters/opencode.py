@@ -1,6 +1,8 @@
 """OpenCode adapter: writes ~/.config/opencode/opencode.json(c) providers."""
 from __future__ import annotations
 
+from typing import Any
+
 from ..targets import target_metadata
 from ..util import OrderedSet, js_json_dumps, js_keys, js_values, parse_jsonc
 from .shared import (
@@ -113,6 +115,7 @@ def _build(ctx):
     path = _choose_path(ctx)
     existing_text = ctx["readFile"](path)
     had_comments = False
+    doc: dict[str, Any]
     if existing_text and existing_text.strip():
         parsed = parse_jsonc(existing_text, label=path)
         doc = parsed["value"]

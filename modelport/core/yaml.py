@@ -53,7 +53,8 @@ def _scan_lines(source, label):
     had_comments = False
     lines = []
     for index, raw in enumerate(raw_lines):
-        indent = len(re.match(r"^ *", raw).group(0))
+        indent_match = re.match(r"^ *", raw)
+        indent = len(indent_match.group(0)) if indent_match else 0
         tab_indent = indent < len(raw) and raw[indent] == "\t"
         rest = raw[indent:]
         stripped, had_comment = _strip_yaml_comment(rest)
@@ -464,7 +465,8 @@ class _YamlParser:
             if not _is_sequence_item(line["text"]):
                 break
             after_dash = line["text"][1:]
-            spaces = re.match(r"^[ \t]*", after_dash).group(0)
+            spaces_match = re.match(r"^[ \t]*", after_dash)
+            spaces = spaces_match.group(0) if spaces_match else ""
             if "\t" in spaces:
                 self.error(line, "序列项缩进不能使用制表符")
             content = after_dash[len(spaces) :]

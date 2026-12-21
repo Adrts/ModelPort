@@ -1,6 +1,8 @@
 """ZCode adapter: writes ~/.zcode/v2/provider_config.json providerRules."""
 from __future__ import annotations
 
+from typing import Any
+
 from ..targets import target_metadata
 from ..util import OrderedSet, js_json_dumps, js_str, js_trim, js_truthy, parse_jsonc
 from .shared import (
@@ -58,16 +60,14 @@ def _model_ids(entry):
 
 
 def _input_format_of(model):
-    fmt = {}
+    fmt: dict[str, Any] = {}
     if isinstance(model.get("vision"), bool):
         fmt["supportsImage"] = model["vision"]
     else:
-        modalities = model.get("modalities") if isinstance(model.get("modalities"), dict) else {}
-        inputs = (
-            [str(value).lower() for value in modalities.get("input")]
-            if isinstance(modalities.get("input"), list)
-            else []
-        )
+        raw_modalities = model.get("modalities")
+        modalities = raw_modalities if isinstance(raw_modalities, dict) else {}
+        raw_inputs = modalities.get("input")
+        inputs = [str(value).lower() for value in raw_inputs] if isinstance(raw_inputs, list) else []
         if inputs:
             fmt["supportsImage"] = "image" in inputs
     return fmt
@@ -86,9 +86,9 @@ def _build_model_rule(entry, model, limits, existing_rule):
     applied = resolve_model_limits(model, limits)
     existing_rule_obj = existing_rule if isinstance(existing_rule, dict) else {}
     existing_config = _as_object(existing_rule_obj.get("config"))
-    config = dict(existing_config)
+    config: dict[str, Any] = dict(existing_config)
 
-    properties = dict(_as_object(existing_config.get("properties")))
+    properties: dict[str, Any] = dict(_as_object(existing_config.get("properties")))
     properties.pop("supportsMidConversationSystem", None)
     properties.pop("supportsJsonSchemaOutput", None)
     properties.pop("supportsNativeWebSearch", None)
@@ -109,7 +109,7 @@ def _build_model_rule(entry, model, limits, existing_rule):
     else:
         config.pop("properties", None)
 
-    option_specs = dict(_as_object(existing_config.get("optionSpecs")))
+    option_specs: dict[str, Any] = dict(_as_object(existing_config.get("optionSpecs")))
     if applied["maxOutput"] is not None:
         max_output_tokens = dict(_as_object(option_specs.get("maxOutputTokens")))
         max_output_tokens["max"] = applied["maxOutput"]
@@ -158,7 +158,7 @@ def _build_rule(entry, options, warnings, existing_rule, managed_headers=None):
 
     existing_rule_obj = existing_rule if isinstance(existing_rule, dict) else {}
     existing_config = _as_object(existing_rule_obj.get("config"))
-    config = {"group": "standard-personal"}
+    config: dict[str, Any] = {"group": "standard-personal"}
     if js_truthy(existing_config.get("logo")):
         config["logo"] = existing_config["logo"]
     if isinstance(existing_config.get("visibility"), str):
@@ -168,7 +168,7 @@ def _build_rule(entry, options, warnings, existing_rule, managed_headers=None):
         config["access"]["apiKey"] = api_key
 
     existing_api = _as_object(existing_config.get("api"))
-    api = {
+    api: dict[str, Any] = {
         "type": _API_TYPE_BY_PROTOCOL.get(entry["connection"]["protocol"], "openai-chat-completions"),
         "baseUrl": target_base_url(entry["connection"]["protocol"], entry["connection"]["baseUrl"]),
     }
@@ -195,7 +195,7 @@ def _build_rule(entry, options, warnings, existing_rule, managed_headers=None):
         )
 
     label = js_trim(js_str(entry["connection"].get("label") if js_truthy(entry["connection"].get("label")) else ""))
-    rule = {"providerId": entry["providerId"]}
+    rule: dict[str, Any] = {"providerId": entry["providerId"]}
     if label:
         rule["providerName"] = label
     if isinstance(existing_rule_obj.get("enabled"), bool):
@@ -366,7 +366,7 @@ def _build(ctx):
     }
     if "defaultModelSelection" in source:
         config_out["defaultModelSelection"] = source["defaultModelSelection"]
-    next_doc = {"schemaVersion": 1, "config": config_out}
+    next_doc: dict[str, Any] = {"schemaVersion": 1, "config": config_out}
     warning_list = warnings.list()
     return {
         "files": [

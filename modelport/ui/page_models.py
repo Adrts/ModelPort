@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
+from typing import TYPE_CHECKING, Any, Literal
 
 from .theme import (
     ACCENT_DARK,
@@ -42,6 +43,27 @@ SORT_VALUES = [
 
 
 class ModelsMixin:
+    if TYPE_CHECKING:
+        root: Any
+        limits: Any
+        selection: Any
+        _discover_connection_async: Any
+        _protocol_label: Any
+        _update_targets_footer: Any
+        active_connection: Any
+        delete_active_provider: Any
+        edit_active_provider: Any
+        ensure_active_connection: Any
+        invalidate_plan: Any
+        render_providers: Any
+        render_sidebar_summary: Any
+        render_targets: Any
+        schedule_persist_preferences: Any
+        selected_protocols: Any
+        selected_total: Any
+        show_targets_view: Any
+        update_status_summary: Any
+
     def build_workspace_center(self, parent):
         parent.configure(style="TFrame")
         parent.grid_columnconfigure(0, weight=1)
@@ -142,7 +164,7 @@ class ModelsMixin:
         self.models_tree.configure(cursor="hand2")
         self.models_tree.heading("#0", text="选择", anchor="center")
         self.models_tree.column("#0", width=px(52), minwidth=px(48), anchor="center", stretch=False)
-        specs = [
+        specs: list[tuple[str, str, int, int, Literal["w", "e", "center"], bool]] = [
             ("model", "模型", 150, 110, "w", True),
             ("id", "模型 ID", 170, 120, "w", True),
             ("context", "上下文", 88, 88, "e", False),
@@ -448,7 +470,7 @@ class ModelsMixin:
                 self._reset_detail_bar()
                 return
             self._set_models_empty("")
-            if self.models_tree.exists(target_id):
+            if target_id is not None and self.models_tree.exists(target_id):
                 self.models_tree.selection_set(target_id)
                 self.models_tree.see(target_id)
                 self._updating_models = False
