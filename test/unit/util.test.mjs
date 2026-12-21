@@ -12,7 +12,6 @@ import { mergeHeaders, resolveModelLimits, targetBaseUrl } from "../../src/core/
 import { unifiedDiff } from "../../src/core/diff.mjs";
 import { updateDshProviders, yamlScalar } from "../../src/core/yaml-edit.mjs";
 import { isChatModel, prettyModelName } from "../../src/core/heuristics.mjs";
-import { protocolFromPackage } from "../../src/core/importers.mjs";
 import { capabilityBadges } from "../../src/core/cap-badges.mjs";
 import { normalizeReasoningMode, applyReasoningMode } from "../../src/core/reasoning-mode.mjs";
 import { applyCapabilityModes, normalizeCapabilityModes } from "../../src/core/capability-modes.mjs";
@@ -299,16 +298,6 @@ test("yamlScalar quotes unsafe strings", () => {
   assert.equal(yamlScalar("Model: Pro"), '"Model: Pro"');
   assert.equal(yamlScalar("true"), '"true"');
   assert.equal(yamlScalar(128000), "128000");
-});
-
-test("opencode package detection", () => {
-  assert.equal(protocolFromPackage("@opencode/ai/providers/openai-compatible"), "openai-chat");
-  assert.equal(protocolFromPackage("@opencode/ai/providers/openai-compatible/responses"), "openai-responses");
-  assert.equal(protocolFromPackage("@opencode/ai/providers/anthropic-compatible"), "anthropic");
-  assert.equal(protocolFromPackage("@opencode/ai/providers/google"), null);
-  assert.equal(protocolFromPackage("@ai-sdk/openai-compatible"), "openai-chat");
-  assert.equal(protocolFromPackage("@opencode/ai/providers/openai/chat"), "openai-chat");
-  assert.equal(protocolFromPackage("@opencode/ai/providers/openai/responses"), "openai-responses");
 });
 
 test("maskSecretText hides keys in JSON and TOML", () => {
@@ -611,4 +600,19 @@ test("configPaths resolves Oh My Pi env overrides and profiles", () => {
   assert.equal(invalidProfile.omp.dir, path.join(home, ".omp", "agent"));
   const explicitDefault = configPaths(home, { OMP_PROFILE: "default" });
   assert.equal(explicitDefault.omp.dir, path.join(home, ".omp", "agent"));
+});
+
+test("configPaths resolves the VS Code user chatLanguageModels.json inside home", () => {
+  const home = path.resolve("D:/tmp/modelport-home");
+  const plain = configPaths(home, {});
+  assert.equal(plain.vscode.config, path.join(plain.vscode.dir, "chatLanguageModels.json"));
+  assert.ok(plain.vscode.config.endsWith(path.join("Code", "User", "chatLanguageModels.json")));
+  assert.ok(plain.vscode.config.startsWith(home));
+  if (process.platform === "win32") {
+    const appData = path.join(home, "RoamingData");
+    const custom = configPaths(home, { APPDATA: appData });
+    assert.equal(custom.vscode.config, path.join(appData, "Code", "User", "chatLanguageModels.json"));
+    const outside = configPaths(home, { APPDATA: path.resolve("C:/OutsideAppData") });
+    assert.ok(outside.vscode.config.startsWith(home));
+  }
 });

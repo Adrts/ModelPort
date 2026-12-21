@@ -72,12 +72,12 @@ after(async () => {
   await rm(tempRoot, { recursive: true, force: true });
 });
 
-test("bootstrap exposes six targets and provider-only metadata", async () => {
+test("bootstrap exposes seven targets and provider-only metadata", async () => {
   const { status, payload } = await request("/api/state");
   assert.equal(status, 200);
   assert.equal(payload.app.name, "ModelPort");
-  assert.equal(payload.targets.length, 6);
-  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "omp", "opencode", "pi", "zcode"]);
+  assert.equal(payload.targets.length, 7);
+  assert.deepEqual(payload.targets.map((t) => t.id).sort(), ["dsh", "mimo", "omp", "opencode", "pi", "vscode", "zcode"]);
   const dsh = payload.targets.find((t) => t.id === "dsh");
   assert.deepEqual(dsh.defaults, { enabled: true, keyMode: "env", configPath: "" });
   assert.deepEqual(dsh.keyModes, ["env", "none"]);
@@ -104,6 +104,15 @@ test("bootstrap exposes six targets and provider-only metadata", async () => {
   assert.ok(zcode.compatibleProtocols.includes("anthropic") && zcode.compatibleProtocols.includes("openai-responses"));
   assert.ok(zcode.path.endsWith(path.join(".zcode", "v2", "provider_config.json")));
   assert.equal(zcode.exists, false);
+  const vscode = payload.targets.find((t) => t.id === "vscode");
+  assert.deepEqual(vscode.defaults, { enabled: true, keyMode: "literal", configPath: "" });
+  assert.deepEqual(vscode.keyModes, ["literal", "none"]);
+  assert.equal(vscode.keyModeLabels.literal, "明文写入请求头");
+  assert.equal(vscode.mark, "VS");
+  assert.ok(vscode.compatibleProtocols.includes("anthropic") && vscode.compatibleProtocols.includes("openai-responses"));
+  assert.ok(vscode.path.endsWith(path.join("Code", "User", "chatLanguageModels.json")));
+  assert.ok(vscode.path.startsWith(home));
+  assert.equal(vscode.exists, false);
   assert.deepEqual(payload.protocols.map((p) => p.id), ["openai-chat", "openai-responses", "anthropic"]);
   assert.ok(payload.protocols.every((p) => p.short && p.hint));
   assert.equal(payload.catalog, undefined);
@@ -365,50 +374,6 @@ test("maps MiMo Code protocols to AI SDK packages and supports env keys", async 
   assert.equal(parsed.provider["mock-responses-mimo"].options.baseURL, `${mock.url}/v1`);
 });
 
-test("import scan reads MiMo Code providers without exposing keys", async () => {
-  const file = path.join(home, ".config", "mimocode", "mimocode.json");
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(
-    file,
-    JSON.stringify({
-      provider: {
-        "mimo-import": {
-          name: "MiMo Import",
-          npm: "@ai-sdk/openai-compatible",
-          options: { baseURL: "https://mimo-import.example/v1", apiKey: "{env:MIMO_IMPORT_KEY}" },
-          models: {
-            "mimo-model": {
-              name: "MiMo Model",
-              tool_call: true,
-              attachment: true,
-              limit: { context: 64000, output: 4096 },
-            },
-          },
-        },
-      },
-    }, null, 2),
-    "utf8",
-  );
-
-  const { status, payload } = await request("/api/import/scan");
-  assert.equal(status, 200, JSON.stringify(payload));
-  const candidate = payload.candidates.find((c) => c.source === "mimo" && c.label === "MiMo Import");
-  assert.ok(candidate, JSON.stringify(payload.candidates));
-  assert.equal(candidate.protocol, "openai-chat");
-  assert.equal(candidate.keyEnv, "MIMO_IMPORT_KEY");
-  assert.ok(!("apiKey" in candidate));
-  assert.equal(candidate.models[0].contextWindow, 64000);
-  assert.equal(candidate.models[0].maxOutput, 4096);
-  assert.equal(candidate.models[0].vision, true);
-  assert.equal(candidate.models[0].tools, true);
-
-  const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
-  assert.equal(imported.status, 200, JSON.stringify(imported.payload));
-  assert.equal(imported.payload.imported.length, 1);
-  assert.equal(imported.payload.imported[0].label, "MiMo Import");
-  assert.equal(imported.payload.imported[0].modelCount, 1);
-});
-
 test("builds Oh My Pi models.yml and preserves unrelated settings", async () => {
   const connection = await createConnection({
     label: "Mock OMP",
@@ -658,117 +623,6 @@ test("writes back to an existing Oh My Pi models.yaml", async () => {
     assert.equal(omp.exists, true);
   } finally {
     await rm(yaml, { force: true });
-  }
-});
-
-test("import scan reads Oh My Pi models.yml without exposing keys", async () => {
-  const file = path.join(home, ".omp", "agent", "models.yml");
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(
-    file,
-    `providers:
-  omp-import-literal:
-    baseUrl: https://omp-import.example/v1
-    api: openai-completions
-    apiKey: omp-import-literal-secret
-    headers:
-      X-OMP: imported
-    models:
-      - id: omp-model-a
-        name: OMP Model A
-        reasoning: true
-        input: [text, image]
-        supportsTools: true
-        contextWindow: 64000
-        maxTokens: 4096
-  omp-import-env:
-    baseUrl: https://omp-env.example/v1
-    api: anthropic-messages
-    apiKey: OMP_IMPORT_ENV_KEY
-    models:
-      - id: omp-model-b
-  omp-import-command:
-    baseUrl: https://omp-command.example/v1
-    api: openai-responses
-    apiKey: "!echo no-such-command"
-    models:
-      - id: omp-model-c
-  omp-import-gemini:
-    baseUrl: https://gemini.example
-    api: google-generative-ai
-    models:
-      - id: gemini-model
-  OMP-Import-MixedCase:
-    baseUrl: https://omp-mixed.example/v1
-    api: openai-responses
-    apiKey: omp-mixed-secret
-    models:
-      - id: omp-model-d
-`,
-    "utf8",
-  );
-  process.env.OMP_IMPORT_ENV_KEY = "omp-env-secret-value";
-  try {
-    const { status, payload } = await request("/api/import/scan");
-    assert.equal(status, 200, JSON.stringify(payload));
-    const serialized = JSON.stringify(payload);
-    for (const secret of ["omp-import-literal-secret", "omp-env-secret-value", "omp-mixed-secret"]) {
-      assert.equal(serialized.includes(secret), false, secret);
-    }
-    assert.ok(
-      payload.warnings.some((w) => w.includes("Oh My Pi") && w.includes("Gemini")),
-      JSON.stringify(payload.warnings),
-    );
-    const ompCandidates = payload.candidates.filter((c) => c.source === "omp");
-    const literal = ompCandidates.find((c) => c.providerId === "omp-import-literal");
-    assert.ok(literal, JSON.stringify(payload.candidates));
-    assert.equal(literal.protocol, "openai-chat");
-    assert.equal(literal.label, "omp-import-literal");
-    assert.equal(literal.hasKey, true);
-    assert.equal(literal.keyHint, "omp-…cret");
-    assert.ok(!("apiKey" in literal));
-    assert.equal(literal.models[0].contextWindow, 64000);
-    assert.equal(literal.models[0].maxOutput, 4096);
-    assert.equal(literal.models[0].vision, true);
-    assert.equal(literal.models[0].reasoning, true);
-    assert.equal(literal.models[0].tools, true);
-    const envCandidate = ompCandidates.find((c) => c.providerId === "omp-import-env");
-    assert.ok(envCandidate, JSON.stringify(payload.candidates));
-    assert.equal(envCandidate.protocol, "anthropic");
-    assert.equal(envCandidate.keyEnv, "OMP_IMPORT_ENV_KEY");
-    assert.equal(envCandidate.hasKey, true);
-    assert.equal(envCandidate.keyHint, "$OMP_IMPORT_ENV_KEY");
-    const commandCandidate = ompCandidates.find((c) => c.providerId === "omp-import-command");
-    assert.ok(commandCandidate, JSON.stringify(payload.candidates));
-    assert.equal(commandCandidate.protocol, "openai-responses");
-    assert.equal(commandCandidate.hasKey, false);
-    assert.equal(commandCandidate.keyEnv, "");
-    assert.equal(ompCandidates.some((c) => c.providerId === "omp-import-gemini"), false);
-    const mixedCandidate = ompCandidates.find((c) => c.providerId === "OMP-Import-MixedCase");
-    assert.ok(mixedCandidate, JSON.stringify(payload.candidates));
-    assert.equal(mixedCandidate.label, "OMP-Import-MixedCase");
-    assert.equal(mixedCandidate.protocol, "openai-responses");
-
-    const imported = await request("/api/import", {
-      method: "POST",
-      body: { ids: [literal.id, envCandidate.id, mixedCandidate.id] },
-    });
-    assert.equal(imported.status, 200, JSON.stringify(imported.payload));
-    assert.equal(imported.payload.imported.length, 3);
-    const importedLiteral = imported.payload.imported.find((c) => c.providerId === "omp-import-literal");
-    assert.equal(importedLiteral.label, "omp-import-literal");
-    assert.equal(importedLiteral.hasKey, true);
-    assert.equal(importedLiteral.modelCount, 1);
-    assert.deepEqual(importedLiteral.headers, { "X-OMP": "imported" });
-    const importedMixed = imported.payload.imported.find((c) => c.providerId === "omp-import-mixedcase");
-    assert.equal(importedMixed.label, "OMP-Import-MixedCase");
-    const importedEnv = imported.payload.imported.find((c) => c.providerId === "omp-import-env");
-    assert.equal(importedEnv.keyEnv, "OMP_IMPORT_ENV_KEY");
-    assert.equal(importedEnv.keyHint, "$OMP_IMPORT_ENV_KEY");
-    const vault = JSON.parse(await readFile(path.join(dataDir, "credentials.json"), "utf8"));
-    assert.equal(vault.keys[importedEnv.id], undefined);
-  } finally {
-    delete process.env.OMP_IMPORT_ENV_KEY;
   }
 });
 
@@ -1192,70 +1046,208 @@ test("refuses to rewrite a ZCode config with an unsupported schemaVersion", asyn
   assert.equal(refused.status, 400, JSON.stringify(refused.payload));
   assert.equal(refused.payload.error.code, "no_writable_targets");
   assert.equal(await readFile(file, "utf8"), future);
+  await rm(file, { force: true });
 });
 
-test("import scan reads ZCode provider rules without exposing keys", async () => {
-  const file = path.join(home, ".zcode", "v2", "provider_config.json");
-  await writeFile(
-    file,
-    JSON.stringify({
-      schemaVersion: 1,
-      config: {
-        providerOrder: ["zcode-anthropic"],
-        providerConfigRules: {
-          providerRules: [
-            {
-              providerId: "zcode-anthropic",
-              providerName: "ZCode Anthropic",
-              config: {
-                group: "standard-personal",
-                access: { type: "api-key", apiKey: "zcode-literal-key" },
-                api: { type: "anthropic-messages", baseUrl: "https://zcode-anthropic.example" },
-                personalModelIds: ["glm-5.2", "glm-5.1"],
-                modelOrder: ["glm-5.2", "glm-5.1"],
-              },
-            },
-            // 内置模板的覆盖规则与官方套餐不是自定义提供商，不应被导入。
-            {
-              providerId: "builtin:zai",
-              templateId: "builtin:zai",
-              config: { access: { type: "api-key", apiKey: "zai-override-key" } },
-            },
-            {
-              providerId: "bigmodel-coding-plan",
-              providerName: "BigModel Coding Plan",
-              config: {
-                group: "bigmodel-family",
-                access: { type: "zhipu-coding-plan-api-key", apiKey: "plan-key" },
-                api: { type: "anthropic-messages", baseUrl: "https://open.bigmodel.cn/api/anthropic" },
-              },
-            },
-          ],
+test("VS Code adapter writes customendpoint groups with schema-required fields", async () => {
+  const caps = await createConnection({
+    label: "VS Code Caps",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/caps/v1`,
+    apiKey: "test-key",
+    headers: { "X-Team": "infra" },
+  });
+  await discover(caps);
+  const planResult = await plan({
+    selections: [{ connectionId: caps.id, modelIds: ["caps-all", "caps-text"] }],
+    targets: [{ id: "vscode", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(planResult.status, 200, JSON.stringify(planResult.payload));
+  const file = planResult.payload.plan.files.find((f) => f.targetId === "vscode");
+  assert.ok(file);
+  assert.ok(file.path.endsWith(path.join("Code", "User", "chatLanguageModels.json")));
+  assert.equal(file.status, "new");
+  assert.ok(!file.contentMasked.includes("test-key"));
+  assert.ok(file.warnings.some((w) => w.includes("明文")));
+  const groups = JSON.parse(file.contentMasked);
+  assert.equal(groups.length, 1);
+  const [group] = groups;
+  assert.equal(group.name, "VS Code Caps");
+  assert.equal(group.vendor, "customendpoint");
+  assert.equal(group.apiType, "chat-completions");
+  assert.equal(group.apiKey, undefined);
+  assert.equal(group.models.length, 2);
+  const all = group.models.find((m) => m.id === "caps-all");
+  assert.equal(all.name, "Caps All");
+  assert.equal(all.url, `${mock.url}/caps/v1/chat/completions`);
+  assert.equal(all.toolCalling, true);
+  assert.equal(all.vision, true);
+  assert.equal(all.contextWindow, 128000);
+  assert.equal(all.maxOutputTokens, 16000);
+  assert.equal(all.maxInputTokens, undefined);
+  assert.equal(all.thinking, true);
+  assert.deepEqual(all.supportsReasoningEffort, ["low", "high"]);
+  assert.equal(all.reasoningEffortFormat, "chat-completions");
+  assert.deepEqual(Object.keys(all.requestHeaders), ["Authorization", "X-Team"]);
+  assert.equal(all.requestHeaders["X-Team"], "infra");
+  const text = group.models.find((m) => m.id === "caps-text");
+  assert.equal(text.name, "Caps Text");
+  assert.equal(text.toolCalling, false);
+  assert.equal(text.vision, false);
+  assert.equal(text.contextWindow, 64000);
+  assert.equal(text.maxOutputTokens, 16000);
+  assert.equal(text.maxInputTokens, undefined);
+  assert.equal(text.thinking, undefined);
+  assert.ok(file.warnings.some((w) => w.includes("未声明最大输出")));
+
+  const apply = await request("/api/apply", { method: "POST", body: { planId: planResult.payload.plan.id, backup: true } });
+  assert.equal(apply.status, 200, JSON.stringify(apply.payload));
+  const applied = JSON.parse(await readFile(file.path, "utf8"));
+  const appliedGroup = applied.find((g) => g.name === "VS Code Caps");
+  for (const model of appliedGroup.models) {
+    assert.deepEqual(model.requestHeaders, { Authorization: "Bearer test-key", "X-Team": "infra" });
+  }
+});
+
+test("VS Code adapter maps all protocols and preserves other provider groups", async () => {
+  const anthropic = await createConnection({
+    label: "VS Code Claude",
+    protocol: "anthropic",
+    baseUrl: `${mock.url}/anthropic`,
+    apiKey: "anthropic-key",
+  });
+  await discover(anthropic);
+  const responses = await createConnection({
+    label: "VS Code Responses",
+    protocol: "openai-responses",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+  });
+  await discover(responses);
+
+  const state = await request("/api/state");
+  const filePath = state.payload.targets.find((t) => t.id === "vscode").path;
+  const existing = [
+    {
+      name: "Azure",
+      vendor: "azure",
+      models: [
+        {
+          id: "azure-deploy",
+          name: "Azure Model",
+          url: "https://example.openai.azure.com",
+          toolCalling: true,
+          vision: false,
+          maxInputTokens: 1000,
+          maxOutputTokens: 100,
         },
-        modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },
-      },
-    }, null, 2),
-    "utf8",
-  );
+      ],
+    },
+    {
+      name: "Old Custom",
+      vendor: "customendpoint",
+      apiType: "chat-completions",
+      models: [{ id: "old", name: "Old", url: "https://old.example/v1/chat/completions", toolCalling: true, vision: false, maxInputTokens: 1000, maxOutputTokens: 100 }],
+    },
+    {
+      name: "VS Code Claude",
+      vendor: "customendpoint",
+      apiType: "chat-completions",
+      apiKey: "${input:chat.lm.secret.abc}",
+      url: "https://old.example/v1",
+      settings: { keep: { temperature: 0.2 } },
+      models: [{ id: "stale", name: "Stale", url: "https://old.example/v1/chat/completions", toolCalling: true, vision: false, maxInputTokens: 1000, maxOutputTokens: 100 }],
+    },
+  ];
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, `${JSON.stringify(existing, null, 2)}\n`, "utf8");
 
-  const { status, payload } = await request("/api/import/scan");
-  assert.equal(status, 200, JSON.stringify(payload));
-  const zcodeCandidates = payload.candidates.filter((c) => c.source === "zcode");
-  assert.equal(zcodeCandidates.length, 1, JSON.stringify(zcodeCandidates));
-  const [candidate] = zcodeCandidates;
-  assert.equal(candidate.label, "ZCode Anthropic");
-  assert.equal(candidate.providerId, "zcode-anthropic");
-  assert.equal(candidate.protocol, "anthropic");
-  assert.equal(candidate.baseUrl, "https://zcode-anthropic.example");
-  assert.equal(candidate.keyHint, "zcod…-key");
-  assert.ok(!("apiKey" in candidate));
-  assert.deepEqual(candidate.models.map((m) => m.id), ["glm-5.2", "glm-5.1"]);
+  const planResult = await plan({
+    selections: [
+      { connectionId: anthropic.id, modelIds: ["mock-claude-3-5-sonnet"] },
+      { connectionId: responses.id, modelIds: ["mock-vision-1"] },
+    ],
+    targets: [{ id: "vscode", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(planResult.status, 200, JSON.stringify(planResult.payload));
+  const file = planResult.payload.plan.files.find((f) => f.targetId === "vscode");
+  assert.equal(file.status, "update");
+  assert.ok(file.warnings.some((w) => w.includes("Old Custom")));
+  assert.ok(file.warnings.some((w) => w.includes("原有的 apiKey 已被移除")));
+  assert.ok(file.warnings.some((w) => w.includes("明文")));
+  const groups = JSON.parse(file.contentMasked);
+  assert.equal(groups.length, 3);
+  assert.deepEqual(groups[0], existing[0]);
 
-  const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
-  assert.equal(imported.status, 200, JSON.stringify(imported.payload));
-  assert.equal(imported.payload.imported.length, 1);
-  assert.equal(imported.payload.imported[0].label, "ZCode Anthropic");
-  assert.equal(imported.payload.imported[0].modelCount, 2);
+  const claude = groups.find((g) => g.name === "VS Code Claude");
+  assert.equal(claude.vendor, "customendpoint");
+  assert.equal(claude.apiType, "messages");
+  assert.equal(claude.apiKey, undefined);
+  assert.equal(claude.url, undefined);
+  assert.deepEqual(claude.settings, { keep: { temperature: 0.2 } });
+  const claudeModel = claude.models[0];
+  assert.equal(claudeModel.id, "mock-claude-3-5-sonnet");
+  assert.equal(claudeModel.name, "Mock Claude One");
+  assert.equal(claudeModel.url, `${mock.url}/anthropic/v1/messages`);
+  assert.equal(claudeModel.toolCalling, false);
+  assert.equal(claudeModel.vision, false);
+  assert.equal(claudeModel.contextWindow, 128000);
+  assert.equal(claudeModel.maxOutputTokens, 16000);
+  assert.equal(claudeModel.maxInputTokens, undefined);
+  assert.deepEqual(Object.keys(claudeModel.requestHeaders), ["x-api-key"]);
+  assert.equal(claudeModel.statefulResponses, undefined);
+
+  const responsesGroup = groups.find((g) => g.name === "VS Code Responses");
+  assert.equal(responsesGroup.apiType, "responses");
+  const responsesModel = responsesGroup.models[0];
+  assert.equal(responsesModel.id, "mock-vision-1");
+  assert.equal(responsesModel.url, `${mock.url}/v1/responses`);
+  assert.equal(responsesModel.statefulResponses, false);
+  assert.deepEqual(Object.keys(responsesModel.requestHeaders), ["Authorization"]);
+  assert.ok(file.notes.some((n) => n.includes("statefulResponses")));
+
+  const apply = await request("/api/apply", { method: "POST", body: { planId: planResult.payload.plan.id, backup: true } });
+  assert.equal(apply.status, 200, JSON.stringify(apply.payload));
+  const applied = JSON.parse(await readFile(filePath, "utf8"));
+  const appliedClaude = applied.find((g) => g.name === "VS Code Claude");
+  assert.deepEqual(appliedClaude.models[0].requestHeaders, { "x-api-key": "anthropic-key" });
+  const appliedResponses = applied.find((g) => g.name === "VS Code Responses");
+  assert.deepEqual(appliedResponses.models[0].requestHeaders, { Authorization: "Bearer test-key" });
+});
+
+test("VS Code adapter sanitizes request headers and supports key mode none", async () => {
+  const connection = await createConnection({
+    label: "VS Code Headers",
+    protocol: "openai-chat",
+    baseUrl: `${mock.url}/v1`,
+    apiKey: "test-key",
+    headers: { "X-Team": "infra", "content-type": "application/json", "Proxy-Test": "1" },
+  });
+  await discover(connection);
+  const selections = [{ connectionId: connection.id, modelIds: ["mock-text-1"] }];
+
+  const literal = await plan({
+    selections,
+    targets: [{ id: "vscode", enabled: true, options: { keyMode: "literal" } }],
+  });
+  assert.equal(literal.status, 200, JSON.stringify(literal.payload));
+  const literalFile = literal.payload.plan.files.find((f) => f.targetId === "vscode");
+  assert.ok(literalFile.warnings.some((w) => w.includes("content-type") && w.includes("Proxy-Test")));
+  const literalGroup = JSON.parse(literalFile.contentMasked).find((g) => g.name === "VS Code Headers");
+  assert.deepEqual(Object.keys(literalGroup.models[0].requestHeaders), ["Authorization", "X-Team"]);
+  assert.equal(literalGroup.models[0].requestHeaders.Authorization, "••••••••••••");
+
+  const none = await plan({
+    selections,
+    targets: [{ id: "vscode", enabled: true, options: { keyMode: "none" } }],
+  });
+  assert.equal(none.status, 200, JSON.stringify(none.payload));
+  const noneFile = none.payload.plan.files.find((f) => f.targetId === "vscode");
+  assert.ok(!noneFile.contentMasked.includes("test-key"));
+  const noneGroup = JSON.parse(noneFile.contentMasked).find((g) => g.name === "VS Code Headers");
+  assert.deepEqual(Object.keys(noneGroup.models[0].requestHeaders), ["X-Team"]);
+  assert.equal(noneGroup.models[0].requestHeaders["X-Team"], "infra");
+  assert.ok(!noneFile.warnings.some((w) => w.includes("明文")));
 });
 
 test("providers can be edited after creation", async () => {
@@ -1415,6 +1407,7 @@ test("caps context and output across all adapters", async () => {
       { id: "omp", enabled: true, options: { keyMode: "none" } },
       { id: "dsh", enabled: true, options: { keyMode: "none" } },
       { id: "zcode", enabled: true, options: { keyMode: "none" } },
+      { id: "vscode", enabled: true, options: { keyMode: "none" } },
     ],
   });
   assert.equal(result.status, 200, JSON.stringify(result.payload));
@@ -1462,6 +1455,15 @@ test("caps context and output across all adapters", async () => {
   assert.equal(zcodeModel.config.properties.contextWindow, 131072);
   assert.equal(zcodeModel.config.optionSpecs.maxOutputTokens.max, 30000);
   assert.ok(file("zcode").warnings.some((w) => w.includes("最大上下文上限 131072")));
+
+  const vscode = JSON.parse(file("vscode").contentMasked);
+  const vscodeModel = vscode.find((group) => group.name === "Mock Provider").models.find((m) => m.id === "mock-vision-1");
+  assert.equal(vscodeModel.contextWindow, 131072);
+  assert.equal(vscodeModel.maxInputTokens, undefined);
+  assert.equal(vscodeModel.maxOutputTokens, 30000);
+  assert.equal(vscodeModel.requestHeaders, undefined);
+  assert.ok(file("vscode").warnings.some((w) => w.includes("最大上下文上限 131072")));
+  assert.ok(file("vscode").warnings.some((w) => w.includes("最大输出上限 30000")));
 });
 
 test("env key mode writes environment references instead of secrets", async () => {
@@ -1639,51 +1641,6 @@ test("DSH omits capacities the provider did not declare", async () => {
   assert.doesNotMatch(content, /undefined/);
   assert.doesNotMatch(content, /contextWindow:/);
   assert.doesNotMatch(content, /maxTokens:/);
-});
-
-test("import scan offers existing OpenCode providers without exposing keys", async () => {
-  const { status, payload } = await request("/api/import/scan");
-  assert.equal(status, 200, JSON.stringify(payload));
-  const candidate = payload.candidates.find((c) => c.source === "opencode" && c.label === "Mock Provider");
-  assert.ok(candidate, JSON.stringify(payload.candidates));
-  assert.equal(candidate.hasKey, true);
-  assert.ok(candidate.keyHint);
-  assert.ok(!("apiKey" in candidate));
-  assert.ok(candidate.models.length >= 1);
-  assert.match(candidate.protocol, /openai/);
-});
-
-test("imports a selected provider from an existing OpenCode config", async () => {
-  const file = path.join(home, ".config", "opencode", "opencode.json");
-  const doc = JSON.parse(await readFile(file, "utf8"));
-  doc.providers["imported-provider"] = {
-    name: "Imported Provider",
-    package: "@opencode/ai/providers/openai-compatible",
-    settings: { baseURL: "https://import.example/v1", apiKey: "import-key" },
-    models: {
-      "import-model": {
-        modelID: "import-model",
-        name: "Imported Model",
-        limit: { context: 32000, output: 4096 },
-        capabilities: { tools: true, input: ["text"], output: ["text"] },
-      },
-    },
-  };
-  await writeFile(file, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
-
-  const scan = await request("/api/import/scan");
-  const candidate = scan.payload.candidates.find((c) => c.label === "Imported Provider");
-  assert.ok(candidate, JSON.stringify(scan.payload.candidates));
-  const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
-  assert.equal(imported.status, 200, JSON.stringify(imported.payload));
-  assert.equal(imported.payload.imported.length, 1);
-  const connection = imported.payload.imported[0];
-  assert.equal(connection.label, "Imported Provider");
-  assert.equal(connection.hasKey, true);
-  assert.equal(connection.modelCount, 1);
-  assert.equal(connection.models[0].contextWindow, 32000);
-  assert.equal(connection.models[0].displayName, "Imported Model");
-  assert.equal(connection.models[0].tools, true);
 });
 
 test("rejects config paths outside the user home", async () => {
@@ -1994,44 +1951,6 @@ test("persists discoverPath and manual overrides across reload and can reset the
   model = restored.models.find((m) => m.id === "mock-text-1");
   assert.equal(model.contextWindow, 128000);
   assert.equal(model.vision, null);
-});
-
-test("importing an env-referenced key keeps the env reference without snapshotting into vault", async () => {
-  const piFile = path.join(home, ".pi", "agent", "models.json");
-  await mkdir(path.dirname(piFile), { recursive: true });
-  let doc = { $schema: "https://pi.dev/schemas/models.schema.json", providers: {} };
-  try {
-    doc = JSON.parse(await readFile(piFile, "utf8"));
-  } catch {
-    /* start fresh */
-  }
-  doc.providers = doc.providers || {};
-  doc.providers["env-import-test"] = {
-    name: "Env Import Test",
-    baseUrl: `${mock.url}/v1`,
-    api: "anthropic-messages",
-    apiKey: "$MODELPORT_TEST_IMPORT_KEY",
-    models: [{ id: "env-model" }],
-  };
-  await writeFile(piFile, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
-  process.env.MODELPORT_TEST_IMPORT_KEY = "snapshot-secret-value";
-  try {
-    const scan = await request("/api/import/scan");
-    assert.equal(scan.status, 200, JSON.stringify(scan.payload));
-    const candidate = scan.payload.candidates.find((c) => c.providerId === "env-import-test");
-    assert.ok(candidate, "candidate should be scanned");
-    assert.equal(candidate.keyHint, "$MODELPORT_TEST_IMPORT_KEY");
-    assert.equal(JSON.stringify(scan.payload).includes("snapshot-secret-value"), false);
-    const imported = await request("/api/import", { method: "POST", body: { ids: [candidate.id] } });
-    assert.equal(imported.status, 200, JSON.stringify(imported.payload));
-    const connection = imported.payload.imported[0];
-    assert.equal(connection.keyEnv, "MODELPORT_TEST_IMPORT_KEY");
-    assert.equal(connection.keyHint, "$MODELPORT_TEST_IMPORT_KEY");
-    const vault = JSON.parse(await readFile(path.join(dataDir, "credentials.json"), "utf8"));
-    assert.equal(vault.keys[connection.id], undefined);
-  } finally {
-    delete process.env.MODELPORT_TEST_IMPORT_KEY;
-  }
 });
 
 test("rejects plans when target files or provider state changed and blocks re-applying", async () => {
