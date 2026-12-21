@@ -20,17 +20,11 @@ from theme import (
     FAINT,
     MUTED,
     SIDEBAR,
-    SIDEBAR_ACTIVE,
-    SIDEBAR_BORDER,
     SIDEBAR_MUTED,
-    SIDEBAR_TEXT,
     TEXT,
     WARNING,
-    badge,
-    card,
     configure_styles,
     font,
-    label,
     mono,
     px,
 )
@@ -38,7 +32,6 @@ from backend import ApiError, resource_path
 from page_models import ModelsMixin
 from page_review import ReviewMixin
 from page_targets import TargetsMixin
-from palette import CommandPaletteDialog, open_palette
 
 PROTOCOL_FALLBACK_LABELS = {
     "openai-chat": "OpenAI Chat Completions",
@@ -112,10 +105,8 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.selected_detail_id = None
         self._updating_models = False
         self._updating_targets = False
-        self._updating_limits = False
         self._updating_detail = False
         self._updating_providers = False
-        self._preview_view = None
         self._comm_ok = True
 
         self.ui_prefs_path = self._ui_prefs_path()
@@ -133,7 +124,6 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self._configure_window()
         self._build_layout()
         self._build_menu()
-        self._bind_shortcuts()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.after(60, self.initial_load)
 
@@ -167,11 +157,11 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.root.title("ModelPort · 模型港")
         self.root.configure(bg=BG)
         work_left, work_top, work_w, work_h = theme.work_area(self.root)
-        width = min(px(1080), work_w - px(64))
-        height = min(px(700), work_h - px(72))
-        width = max(px(700), min(width, work_w - px(16)))
-        height = max(px(500), min(height, work_h - px(16)))
-        self.root.minsize(min(px(900), width), min(px(540), height))
+        width = min(px(1320), work_w - px(48))
+        height = min(px(840), work_h - px(48))
+        width = max(min(width, work_w - px(16)), min(px(1000), work_w - px(16)))
+        height = max(min(height, work_h - px(16)), min(px(660), work_h - px(16)))
+        self.root.minsize(min(px(1000), work_w - px(16)), min(px(660), work_h - px(16)))
         x = work_left + max(0, (work_w - width) // 2)
         y = work_top + max(0, (work_h - height) // 2)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
@@ -193,103 +183,86 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.status_frame = status
         self.status_dot = tk.Label(status, text="●", font=font(8), bg=CARD, fg=ACCENT)
         self.status_dot.pack(side="left", padx=(px(12), px(4)))
-        self.app_mode_label = tk.Label(
-            status,
-            text="通信正常",
-            font=font(8),
-            bg=CARD,
-            fg=MUTED,
-        )
+        self.app_mode_label = tk.Label(status, text="通信正常", font=font(8), bg=CARD, fg=MUTED)
         self.app_mode_label.pack(side="left")
         tk.Frame(status, bg=BORDER, width=1, height=px(14)).pack(side="left", padx=px(10))
         self.status_text = tk.Label(status, text="正在连接本地服务…", font=font(8), bg=CARD, fg=MUTED, anchor="w")
         self.status_text.pack(side="left", fill="x", expand=True)
         self.sync_label = tk.Label(status, text="● 已同步", font=font(8), bg=CARD, fg=ACCENT)
         self.sync_label.pack(side="right", padx=(px(12), px(12)))
-        tk.Label(
-            status, text="Ctrl+K 命令  ·  Ctrl+1/2 切换  ·  Ctrl+Enter 应用",
-            font=font(8), bg=CARD, fg=FAINT,
-        ).pack(side="right", padx=(0, px(8)))
-        tk.Frame(status, bg=BORDER, width=1, height=px(14)).pack(side="right", padx=px(6))
 
         body = tk.Frame(self.root, bg=BG)
         body.pack(side="top", fill="both", expand=True)
         body.grid_rowconfigure(0, weight=1)
         body.grid_columnconfigure(0, weight=0)
-        body.grid_columnconfigure(1, weight=1)
+        body.grid_columnconfigure(1, weight=0)
+        body.grid_columnconfigure(2, weight=1)
 
-        sidebar = tk.Frame(body, bg=SIDEBAR, width=px(218))
+        sidebar = tk.Frame(body, bg=SIDEBAR, width=px(232))
         sidebar.grid(row=0, column=0, sticky="ns")
         sidebar.grid_propagate(False)
         self._build_sidebar(sidebar)
 
-        self.content = tk.Frame(body, bg=BG)
-        self.content.grid(row=0, column=1, sticky="nsew")
+        divider = tk.Frame(body, bg=BORDER, width=1)
+        divider.grid(row=0, column=1, sticky="ns")
+
+        self.content = ttk.Frame(body, style="TFrame")
+        self.content.grid(row=0, column=2, sticky="nsew")
         self.content.grid_rowconfigure(0, weight=1)
         self.content.grid_columnconfigure(0, weight=1)
 
-        # ---------------- workspace view (center + target dock)
-        self.workbench = tk.Frame(self.content, bg=BG)
-        self.workbench.grid_rowconfigure(0, weight=1)
-        self.workbench.grid_columnconfigure(0, weight=1)
-        self.workbench.grid_columnconfigure(1, weight=0, minsize=px(310))
-        self.workbench.grid(row=0, column=0, sticky="nsew")
+        self.notebook = ttk.Notebook(self.content)
+        self.notebook.grid(row=0, column=0, sticky="nsew")
 
-        self.workspace_center = tk.Frame(self.workbench, bg=BG)
-        self.workspace_center.grid(row=0, column=0, sticky="nsew")
-        self.build_workspace_center(self.workspace_center)
+        self.models_page = ttk.Frame(self.notebook, style="TFrame", padding=(px(18), px(14)))
+        self.targets_page = ttk.Frame(self.notebook, style="TFrame", padding=(px(18), px(14)))
+        self.review_page = ttk.Frame(self.notebook, style="TFrame", padding=(px(18), px(14)))
+        self.notebook.add(self.models_page, text="  1  模型选择  ")
+        self.notebook.add(self.targets_page, text="  2  导出目标  ")
+        self.notebook.add(self.review_page, text="  3  预览与应用  ")
 
-        self.targets_dock = tk.Frame(
-            self.workbench, bg=CARD, highlightbackground=BORDER, highlightthickness=1, width=px(310),
-        )
-        self.targets_dock.grid(row=0, column=1, sticky="nsew")
-        self.targets_dock.grid_propagate(False)
-        self.build_targets_dock(self.targets_dock)
+        self.build_workspace_center(self.models_page)
+        self.build_targets_page(self.targets_page)
+        self.build_preview_workspace(self.review_page)
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
     def _build_sidebar(self, sidebar):
         brand = tk.Frame(sidebar, bg=SIDEBAR)
-        brand.pack(fill="x", padx=px(16), pady=(px(16), px(10)))
-        logo = tk.Canvas(brand, width=px(34), height=px(34), bg=SIDEBAR, highlightthickness=0)
-        logo.create_oval(px(2), px(2), px(32), px(32), fill=ACCENT_DARK, outline="")
-        logo.create_arc(px(7), px(7), px(27), px(27), start=40, extent=140, style="arc", outline="#BFDBFE", width=px(2))
-        logo.create_arc(px(7), px(7), px(27), px(27), start=220, extent=140, style="arc", outline="#93C5FD", width=px(2))
-        logo.pack(side="left")
+        brand.pack(fill="x", padx=px(14), pady=(px(14), px(10)))
+        icon_path = resource_path("icon.png")
+        if icon_path.is_file():
+            try:
+                raw = tk.PhotoImage(file=str(icon_path))
+                self._side_icon = raw.subsample(2, 2) if raw.width() >= 48 else raw
+                tk.Label(brand, image=self._side_icon, bg=SIDEBAR).pack(side="left")
+            except Exception:
+                pass
         brand_text = tk.Frame(brand, bg=SIDEBAR)
         brand_text.pack(side="left", padx=(px(9), 0))
-        tk.Label(brand_text, text="ModelPort", font=font(13, True), bg=SIDEBAR, fg=TEXT, anchor="w").pack(anchor="w")
+        tk.Label(brand_text, text="ModelPort", font=font(14, True), bg=SIDEBAR, fg=TEXT, anchor="w").pack(anchor="w")
         tk.Label(brand_text, text="模型港 · 桌面工作台", font=font(8), bg=SIDEBAR, fg=SIDEBAR_MUTED, anchor="w").pack(anchor="w")
 
         actions = tk.Frame(sidebar, bg=SIDEBAR)
         actions.pack(fill="x", padx=px(14), pady=(px(2), px(12)))
-        add_btn = tk.Button(
-            actions, text="＋  添加提供商", command=self.action_new_connection,
-            font=font(9, True), bg=ACCENT, fg="#FFFFFF", activebackground=ACCENT_DARK,
-            activeforeground="#FFFFFF", relief="flat", bd=0, cursor="hand2",
-            padx=px(10), pady=px(6),
+        self.add_provider_btn = ttk.Button(
+            actions, text="＋ 添加提供商", command=self.action_new_connection, style="Primary.TButton"
         )
-        add_btn.pack(side="left", fill="x", expand=True)
-        import_btn = tk.Button(
-            actions, text="导入", command=self.open_import_dialog,
-            font=font(9), bg="#EEF2F7", fg=TEXT, activebackground="#E2E8F0",
-            activeforeground=TEXT, relief="flat", bd=0, cursor="hand2",
-            padx=px(11), pady=px(6), highlightthickness=1, highlightbackground=BORDER,
-        )
-        import_btn.pack(side="left", padx=(px(6), 0))
+        self.add_provider_btn.pack(side="left", fill="x", expand=True)
 
         section = tk.Frame(sidebar, bg=SIDEBAR)
-        section.pack(fill="x", padx=px(16), pady=(0, px(4)))
-        tk.Label(section, text="提供商", font=font(8, True), bg=SIDEBAR, fg=SIDEBAR_MUTED).pack(side="left")
-        self.provider_count_label = tk.Label(section, text="0", font=mono(8), bg=SIDEBAR, fg=SIDEBAR_MUTED)
+        section.pack(fill="x", padx=px(14), pady=(0, px(4)))
+        tk.Label(section, text="提供商", font=font(9, True), bg=SIDEBAR, fg=SIDEBAR_MUTED).pack(side="left")
+        self.provider_count_label = tk.Label(section, text="0", font=mono(9), bg=SIDEBAR, fg=SIDEBAR_MUTED)
         self.provider_count_label.pack(side="right")
 
         tree_wrap = tk.Frame(sidebar, bg=SIDEBAR)
-        tree_wrap.pack(fill="both", expand=True, padx=px(10))
+        tree_wrap.pack(fill="both", expand=True, padx=px(8))
         self.provider_tree_wrap = tree_wrap
         self.providers_tree = ttk.Treeview(
             tree_wrap, columns=("name", "meta"), show="", selectmode="browse", style="Sidebar.Treeview",
         )
-        self.providers_tree.column("name", width=px(104), minwidth=px(64), stretch=True, anchor="w")
-        self.providers_tree.column("meta", width=px(44), minwidth=px(36), stretch=False, anchor="e")
+        self.providers_tree.column("name", width=px(104), minwidth=px(56), stretch=True, anchor="w")
+        self.providers_tree.column("meta", width=px(72), minwidth=px(62), stretch=False, anchor="e")
         self.providers_tree.pack(side="left", fill="both", expand=True)
         pvbar = ttk.Scrollbar(tree_wrap, orient="vertical", command=self.providers_tree.yview)
         self.providers_tree.configure(yscrollcommand=pvbar.set)
@@ -297,8 +270,9 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.providers_tree.bind("<<TreeviewSelect>>", self._on_provider_tree_select)
         self.providers_tree.bind("<Button-3>", self._show_provider_context)
         self.providers_tree.bind("<Double-1>", lambda _e: self.edit_active_provider())
+        self.providers_tree.bind("<Return>", lambda _e: self.edit_active_provider())
         self.providers_empty_label = tk.Label(
-            tree_wrap, text="还没有提供商\n点击上方「添加提供商」开始", font=font(8), bg=SIDEBAR,
+            tree_wrap, text="还没有提供商\n点击上方「添加提供商」开始", font=font(9), bg=SIDEBAR,
             fg=SIDEBAR_MUTED, justify="center",
         )
         self.provider_menu = tk.Menu(self.root, tearoff=0)
@@ -307,32 +281,32 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.provider_menu.add_separator()
         self.provider_menu.add_command(label="删除", command=self.delete_active_provider)
 
-        footer = tk.Frame(sidebar, bg=SIDEBAR)
-        footer.pack(side="bottom", fill="x", padx=px(16), pady=(px(8), px(12)))
-        self.version_label = tk.Label(footer, text="v0.2.0", font=mono(8), bg=SIDEBAR, fg=SIDEBAR_MUTED)
-        self.version_label.pack(side="left")
-        tk.Label(footer, text="Ctrl+K 命令", font=font(8), bg=SIDEBAR, fg=FAINT).pack(side="right")
-
-        summary = tk.Frame(sidebar, bg="#F5F8FC", highlightbackground=BORDER, highlightthickness=1)
-        summary.pack(side="bottom", fill="x", padx=px(12), pady=(px(8), px(4)))
-        inner = tk.Frame(summary, bg="#F5F8FC")
-        inner.pack(fill="x", padx=px(12), pady=px(10))
-        tk.Label(inner, text="当前配置", font=font(8), bg="#F5F8FC", fg=MUTED).pack(anchor="w")
-        metrics = tk.Frame(inner, bg="#F5F8FC")
-        metrics.pack(fill="x", pady=(px(6), 0))
+        bottom = tk.Frame(sidebar, bg=SIDEBAR)
+        bottom.pack(side="bottom", fill="x", padx=px(12), pady=(px(8), px(10)))
+        summary = tk.Frame(bottom, bg="#F7F9FC", highlightbackground=BORDER, highlightthickness=1)
+        summary.pack(fill="x")
+        inner = tk.Frame(summary, bg="#F7F9FC")
+        inner.pack(fill="x", padx=px(12), pady=px(9))
+        tk.Label(inner, text="当前配置", font=font(8), bg="#F7F9FC", fg=MUTED).pack(anchor="w")
+        metrics = tk.Frame(inner, bg="#F7F9FC")
+        metrics.pack(fill="x", pady=(px(5), 0))
         for key, text in [("providers", "提供商"), ("models", "已选模型"), ("targets", "写入目标")]:
-            col = tk.Frame(metrics, bg="#F5F8FC")
+            col = tk.Frame(metrics, bg="#F7F9FC")
             col.pack(side="left", fill="x", expand=True)
-            value = tk.Label(col, text="0", font=mono(12, True), bg="#F5F8FC", fg=TEXT)
+            value = tk.Label(col, text="0", font=mono(11, True), bg="#F7F9FC", fg=TEXT)
             value.pack(anchor="w")
-            tk.Label(col, text=text, font=font(7), bg="#F5F8FC", fg=MUTED).pack(anchor="w")
+            tk.Label(col, text=text, font=font(8), bg="#F7F9FC", fg=MUTED).pack(anchor="w")
             setattr(self, f"side_{key}_label", value)
+
+        footer = tk.Frame(bottom, bg=SIDEBAR)
+        footer.pack(fill="x", pady=(px(8), 0))
+        self.version_label = tk.Label(footer, text="v0.2.1", font=mono(8), bg=SIDEBAR, fg=SIDEBAR_MUTED)
+        self.version_label.pack(side="left")
 
     def _build_menu(self):
         menubar = tk.Menu(self.root)
         file_menu = tk.Menu(menubar, tearoff=0)
-        file_menu.add_command(label="添加提供商…", accelerator="Ctrl+N", command=self.action_new_connection)
-        file_menu.add_command(label="导入现有配置…", accelerator="Ctrl+I", command=self.open_import_dialog)
+        file_menu.add_command(label="添加提供商…", command=self.action_new_connection)
         file_menu.add_separator()
         file_menu.add_command(label="内部配置…", command=self.open_config_dialog)
         file_menu.add_command(label="配置备份…", command=self.open_backups_dialog)
@@ -342,39 +316,26 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         edit_menu = tk.Menu(menubar, tearoff=0)
         edit_menu.add_command(label="编辑当前提供商…", command=self.edit_active_provider)
-        edit_menu.add_command(label="重新发现当前提供商", accelerator="F5", command=self.action_refresh)
+        edit_menu.add_command(label="重新发现当前提供商", command=self.action_refresh)
         edit_menu.add_command(label="删除当前提供商", command=self.delete_active_provider)
         menubar.add_cascade(label="编辑", menu=edit_menu)
 
         view_menu = tk.Menu(menubar, tearoff=0)
-        view_menu.add_command(label="模型工作区", accelerator="Ctrl+1", command=self.show_workspace_view)
-        view_menu.add_command(label="预览与应用", accelerator="Ctrl+2", command=self.action_open_preview)
+        view_menu.add_command(label="模型选择", command=self.show_workspace_view)
+        view_menu.add_command(label="导出目标", command=self.show_targets_view)
+        view_menu.add_command(label="预览与应用", command=self.action_open_preview)
         menubar.add_cascade(label="视图", menu=view_menu)
 
         action_menu = tk.Menu(menubar, tearoff=0)
-        action_menu.add_command(label="导出限制与目标选项…", command=self.open_target_options_dialog)
+        action_menu.add_command(label="导出目标与限制…", command=self.open_target_options_dialog)
         action_menu.add_command(label="生成配置预览", command=self.action_open_preview)
-        action_menu.add_command(label="应用配置", accelerator="Ctrl+Enter", command=self.action_apply)
+        action_menu.add_command(label="应用配置", command=self.action_apply)
         menubar.add_cascade(label="操作", menu=action_menu)
 
         help_menu = tk.Menu(menubar, tearoff=0)
-        help_menu.add_command(label="命令面板", accelerator="Ctrl+K", command=self.open_command_palette)
-        help_menu.add_command(label="快捷键与关于", command=self.open_shortcuts_dialog)
+        help_menu.add_command(label="关于 ModelPort", command=self.open_about_dialog)
         menubar.add_cascade(label="帮助", menu=help_menu)
         self.root.configure(menu=menubar)
-
-    def _bind_shortcuts(self):
-        self.root.bind("<Control-k>", lambda _e: self._shortcut(self.open_command_palette))
-        self.root.bind("<Control-n>", lambda _e: self._shortcut(self.action_new_connection))
-        self.root.bind("<Control-i>", lambda _e: self._shortcut(self.open_import_dialog))
-        self.root.bind("<F5>", lambda _e: self._shortcut(self.action_refresh))
-        self.root.bind("<Control-Return>", lambda _e: self._shortcut(self.action_apply))
-        self.root.bind("<Control-Key-1>", lambda _e: self._shortcut(self.show_workspace_view))
-        self.root.bind("<Control-Key-2>", lambda _e: self._shortcut(self.action_open_preview))
-
-    def _shortcut(self, func):
-        func()
-        return "break"
 
     # ------------------------------------------------------------------ async helpers
     def run_async(self, work, on_ok, on_err=None):
@@ -478,7 +439,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         selected = self.selected_total()
         enabled_targets = sum(1 for t in self.targets if self.target_effective(t))
         if not self.connections:
-            text = "还没有提供商，先在左侧添加或导入一个模型服务。"
+            text = "还没有提供商，请在左侧添加一个模型服务。"
         elif self.mode == "preview":
             text = f"预览与应用 · {selected} 个已选模型 · {enabled_targets} 个写入目标"
         else:
@@ -515,6 +476,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         for target in self.targets:
             tid = target.get("id")
             defaults = dict(target.get("defaults") or {})
+            defaults["enabled"] = False
             saved = raw_agents.get(tid) if isinstance(raw_agents.get(tid), dict) else {}
             if isinstance(saved.get("enabled"), bool):
                 defaults["enabled"] = saved["enabled"]
@@ -538,7 +500,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
             tid = target.get("id")
             opts = self.options_for(tid)
             agents[tid] = {
-                "enabled": bool(opts.get("enabled", True)),
+                "enabled": bool(opts.get("enabled", False)),
                 "keyMode": opts.get("keyMode") or (target.get("defaults") or {}).get("keyMode") or "literal",
                 "configPath": str(opts.get("configPath") or "").strip(),
             }
@@ -637,6 +599,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         if not isinstance(options, dict):
             target = next((t for t in self.targets if t.get("id") == tid), None)
             options = dict(target.get("defaults") or {}) if target else {}
+            options["enabled"] = False
             self.target_options[tid] = options
         return options
 
@@ -650,7 +613,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
     def target_effective(self, target):
         options = self.options_for(target.get("id"))
         compatible, _skipped = self.target_compat(target)
-        return bool(options.get("enabled", True)) and compatible and self.selected_total() > 0
+        return bool(options.get("enabled", False)) and compatible and self.selected_total() > 0
 
     def protocol_meta(self, protocol):
         for item in self.protocols:
@@ -666,6 +629,10 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
     def _protocol_short(self, protocol):
         meta = self.protocol_meta(protocol)
         return str(meta.get("short") or PROTOCOL_FALLBACK_SHORT.get(protocol, protocol))
+
+    def _protocol_label(self, protocol):
+        meta = self.protocol_meta(protocol)
+        return str(meta.get("label") or PROTOCOL_FALLBACK_LABELS.get(protocol, protocol))
 
     # ------------------------------------------------------------------ refresh / async loading
     def initial_load(self):
@@ -720,29 +687,6 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         self.refresh_state_async(render=True, apply_preferences=True, on_done=done)
 
-    def after_import(self, result):
-        imported = result.get("imported") or []
-        skipped = result.get("skipped") or []
-        self.plan = None
-        self.plan_applied = False
-        self.applied_results = None
-        self.active_file_id = None
-        self.show_workspace_view()
-
-        def done(_data):
-            if imported:
-                self.active_connection_id = imported[0].get("id")
-                self.ensure_active_connection()
-                self.selected_detail_id = None
-                self.render_all()
-                self.flash_status(f"导入了 {len(imported)} 个提供商", hold=5)
-            else:
-                self.render_all()
-                reason = skipped[0].get("reason") if skipped else "没有新的提供商可导入"
-                self.flash_status(reason, True, hold=6)
-
-        self.refresh_state_async(render=False, on_done=done)
-
     def after_backup_restored(self, backup):
         self.plan = None
         self.plan_applied = False
@@ -796,10 +740,10 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.render_providers()
         self.render_models()
         self.render_targets()
-        if self.mode == "preview" and self._preview_view is not None:
+        if self.mode == "preview":
             self.render_review()
         self.render_sidebar_summary()
-        version = self.app_info.get("version") or "0.2.0"
+        version = self.app_info.get("version") or "0.2.1"
         self.version_label.configure(text=f"v{version}")
         self.root.title(f"ModelPort · 模型港  v{version}")
         self.update_status_summary()
@@ -905,21 +849,42 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         finally:
             self.provider_menu.grab_release()
 
+    def _on_tab_changed(self, _event=None):
+        try:
+            current = self.notebook.index("current")
+        except tk.TclError:
+            return
+        if current == 2:
+            self.mode = "preview"
+            self.render_review()
+            self._auto_preview_if_ready()
+        else:
+            self.mode = "workspace"
+        self.update_status_summary()
+
+    def _auto_preview_if_ready(self):
+        """直接切到「预览与应用」页签时，如果条件满足就自动生成预览。"""
+        if self.plan is not None or self.creating_plan:
+            return
+        if self.selected_total() == 0:
+            return
+        if not any(self.target_effective(target) for target in self.targets):
+            return
+        self.create_plan_async(None)
+
     def show_workspace_view(self):
-        if self._preview_view is not None and self._preview_view.winfo_manager():
-            self._preview_view.grid_remove()
-        if not self.workbench.winfo_manager():
-            self.workbench.grid(row=0, column=0, sticky="nsew")
+        self.notebook.select(self.models_page)
         self.mode = "workspace"
         self.render_sidebar_summary()
 
+    def show_targets_view(self):
+        self.notebook.select(self.targets_page)
+        self.mode = "workspace"
+        self.render_targets()
+        self.render_sidebar_summary()
+
     def show_preview_view(self):
-        if self._preview_view is None:
-            self._preview_view = tk.Frame(self.content, bg=BG)
-            self._preview_view.grid_columnconfigure(0, weight=1)
-            self.build_preview_workspace(self._preview_view)
-        self.workbench.grid_remove()
-        self._preview_view.grid(row=0, column=0, sticky="nsew")
+        self.notebook.select(self.review_page)
         self.mode = "preview"
         self.render_review()
         self.render_sidebar_summary()
@@ -928,13 +893,16 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         if self.plan is not None:
             self.show_preview_view()
         elif self.selected_total() == 0:
-            self.flash_status("先在模型工作区选择至少一个模型。", True)
+            self.flash_status("先在第 1 步「模型选择」勾选至少一个模型。", True)
+            self.show_workspace_view()
         else:
             self.create_plan_async(None)
 
     def navigate(self, page):
         if page == "review":
             self.action_open_preview()
+        elif page == "targets":
+            self.show_targets_view()
         else:
             self.show_workspace_view()
 
@@ -946,8 +914,6 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
             self.active_file_id = None
             if self.mode == "preview":
                 self.show_workspace_view()
-        if self.mode == "preview" and self._preview_view is not None and self.plan is None:
-            self.render_review()
 
     # ------------------------------------------------------------------ provider actions
     def action_new_connection(self):
@@ -1058,13 +1024,14 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
     def action_apply(self):
         if self.mode == "preview" and self.plan and not self.plan_applied:
             self.apply_plan_async()
+        elif self.plan is not None:
+            self.show_preview_view()
+            self.flash_status("确认差异后，点击「应用配置」写入。", hold=4)
         else:
             self.flash_status("先生成配置预览，再应用配置。", True)
 
     def open_target_options_dialog(self):
-        from dialogs import ExportOptionsDialog
-
-        ExportOptionsDialog(self)
+        self.show_targets_view()
 
     def handle_options_changed(self, refresh_models=False):
         self.invalidate_plan()
@@ -1091,11 +1058,6 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         ConfigDialog(self)
 
-    def open_import_dialog(self):
-        from dialogs import ImportDialog
-
-        ImportDialog(self)
-
     def open_backups_dialog(self):
         from dialogs import BackupsDialog
 
@@ -1106,13 +1068,10 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         RevealDialog(self, title, subtitle, content)
 
-    def open_shortcuts_dialog(self):
-        from dialogs import ShortcutsDialog
+    def open_about_dialog(self):
+        from dialogs import AboutDialog
 
-        ShortcutsDialog(self, self.app_info)
-
-    def open_command_palette(self):
-        open_palette(self, CommandPaletteDialog)
+        AboutDialog(self, self.app_info)
 
     # ------------------------------------------------------------------ shutdown
     def on_close(self):

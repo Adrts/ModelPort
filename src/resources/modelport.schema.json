@@ -56,6 +56,9 @@
         },
         "dsh": {
           "$ref": "#/$defs/agentOptions"
+        },
+        "vscode": {
+          "$ref": "#/$defs/agentOptions"
         }
       }
     }
