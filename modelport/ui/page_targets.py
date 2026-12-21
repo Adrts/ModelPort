@@ -241,9 +241,9 @@ class TargetsMixin:
             return
         opts = self.options_for(target_id)
         opts["enabled"] = bool(row["var"].get())
-        self._apply_target_toggle(target_id)
+        self._apply_target_toggle()
 
-    def _apply_target_toggle(self, target_id):
+    def _apply_target_toggle(self):
         self.invalidate_plan()
         self.schedule_persist_preferences()
         self.render_targets()

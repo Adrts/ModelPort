@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -498,6 +497,10 @@ class Planner:
         return file
 
     def apply(self, plan_id, target_ids=None, backup=True):
+        with self._lock:
+            return self._apply(plan_id, target_ids, backup)
+
+    def _apply(self, plan_id, target_ids=None, backup=True):
         plan = self.get_plan(plan_id)
         if plan.get("consumedAt"):
             raise UserError(

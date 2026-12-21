@@ -5,7 +5,7 @@ import os
 import re
 
 from ..targets import target_metadata
-from ..util import OrderedSet, js_str, js_truthy
+from ..util import OrderedSet, js_truthy
 from ..yaml_edit import update_dsh_providers
 from .shared import PROTOCOLS, resolve_model_limits, target_base_url
 

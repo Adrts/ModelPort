@@ -1,7 +1,6 @@
 """Minimal YAML block editor for DSH's cordis.patch.yml."""
 from __future__ import annotations
 
-import math
 import re
 
 from .util import is_finite_number, is_js_integer, js_items, js_json_string, js_number_to_string, js_str

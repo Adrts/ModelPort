@@ -12,12 +12,10 @@ from . import theme
 from .theme import (
     ACCENT,
     ACCENT_DARK,
-    ACCENT_SOFT,
     BG,
     BORDER,
     CARD,
     DANGER,
-    FAINT,
     MUTED,
     SIDEBAR,
     SIDEBAR_MUTED,
@@ -388,7 +386,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
             pass
 
     # ------------------------------------------------------------------ status
-    def set_sync_status(self, status, message=""):
+    def set_sync_status(self, status):
         if status == "saving":
             self.sync_label.configure(text="● 保存中…", fg=WARNING)
         elif status == "error":
@@ -848,7 +846,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
             return
         if not any(self.target_effective(target) for target in self.targets):
             return
-        self.create_plan_async(None)
+        self.create_plan_async()
 
     def show_workspace_view(self):
         self.notebook.select(self.models_page)
@@ -874,7 +872,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
             self.flash_status("先在第 1 步「模型选择」勾选至少一个模型。", True)
             self.show_workspace_view()
         else:
-            self.create_plan_async(None)
+            self.create_plan_async()
 
     def navigate(self, page):
         if page == "review":
@@ -952,7 +950,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         self.run_async(work, ok_cb, lambda exc: self.show_error("删除失败", str(exc)))
 
-    def _discover_connection_async(self, cid, from_menu=False):
+    def _discover_connection_async(self, cid):
         if not cid:
             return
         self.flash_status("正在发现模型…", hold=30)
@@ -992,7 +990,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         def after_refresh(_data):
             if conn and conn.get("id"):
-                self._discover_connection_async(conn.get("id"), from_menu=True)
+                self._discover_connection_async(conn.get("id"))
             else:
                 self.render_all()
                 self.flash_status("状态已刷新", hold=3)

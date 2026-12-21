@@ -392,10 +392,6 @@ def make_check_icons():
     return off, on
 
 
-def separator(parent, bg=BORDER):
-    return tk.Frame(parent, bg=bg, height=1)
-
-
 class Tooltip:
     def __init__(self, widget, text=""):
         self.widget = widget

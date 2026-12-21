@@ -22,10 +22,10 @@ from modelport.core.modelport_config import (
     state_from_config,
     write_config,
 )
-from modelport.core.paths import config_paths, platform_name, resolve_data_dir, resolve_home
+from modelport.core.paths import platform_name, resolve_data_dir, resolve_home
 from modelport.core.planner import Planner
 from modelport.core.store import Store
-from modelport.core.util import UserError, js_str, js_trim, js_truthy, normalize_base_url, now_iso, slugify
+from modelport.core.util import UserError, js_trim, js_truthy, normalize_base_url, now_iso, slugify
 from modelport.core.vault import Vault
 
 RESERVED_PROVIDER_IDS = {
@@ -145,10 +145,8 @@ def create_core():
 
     store = Store(data_dir).load()
     vault = Vault(data_dir).load()
-    paths = config_paths(home, env)
     cfg_paths = config_file_paths(data_dir)
     ensure_schema_file(data_dir, resource_path(SCHEMA_FILENAME))
-    config_error = None
     config_meta = {
         "path": cfg_paths["path"],
         "schemaPath": cfg_paths["schemaPath"],
@@ -218,19 +216,18 @@ def create_core():
         store.save()
 
     def sync_config():
-        nonlocal config_error, config_meta
+        nonlocal config_meta
         with config_lock:
             try:
                 write_config(data_dir, config_from_state(store.get()))
-                config_error = None
                 config_meta = {**cfg_paths, "exists": True, "updatedAt": now_iso(), "error": None}
             except Exception as error:  # noqa: BLE001
-                config_error = str(error)
                 config_meta = {**config_meta, "exists": True, "error": str(error)}
                 print(f"[config] 无法写入内部配置：{error}", file=sys.stderr)
 
     def initialize_config():
-        nonlocal config_error, config_meta
+        nonlocal config_meta
+        config_error = None
         loaded = read_config(data_dir)
         if loaded["exists"] and loaded["error"]:
             backup = f"{cfg_paths['path']}.invalid-{re.sub(r'[:.]', '-', now_iso())}"
@@ -264,7 +261,6 @@ def create_core():
 
     def dispatch(method, pathname, request_body=None):
         body = {} if request_body is None else request_body
-        status = 200
         payload = None
         segments = [segment for segment in pathname.split("/") if segment]
 

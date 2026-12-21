@@ -26,7 +26,6 @@ from .theme import (
     MUTED,
     TEXT,
     WARNING,
-    WARNING_SOFT,
     Tooltip,
     card,
     font,
@@ -551,10 +550,10 @@ class ReviewMixin:
         if self.selected_total() == 0:
             self.flash_status("先在「模型选择」勾选至少一个模型。", True)
             return
-        self.create_plan_async(None)
+        self.create_plan_async()
 
     # ------------------------------------------------------------------ plan / apply
-    def create_plan_async(self, button=None):
+    def create_plan_async(self):
         if self.creating_plan:
             return
         if self.selected_total() == 0:
