@@ -501,7 +501,7 @@ class AboutDialog(BaseDialog):
             f"版本 v{app_info.get('version', '')}\n"
             f"本地服务：{app_info.get('home', '')}\n"
             f"数据目录：{app_info.get('dataDir', '')}\n"
-            f"运行环境：Node {app_info.get('runtime', '')}"
+            f"运行环境：{app_info.get('runtime', '')}"
         )
         about = card(body, padx=14, pady=10)
         about.pack(fill="x", pady=(px(10), px(10)))

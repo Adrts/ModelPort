@@ -4,36 +4,27 @@
   Build a self-contained ModelPort package for Windows x64.
 
 .DESCRIPTION
-  ModelPort has zero npm/pip runtime dependencies. The portable package contains:
-    - ModelPort.exe + _internal/  : Tkinter desktop UI bundled by PyInstaller
-    - runtime\node.exe            : bundled Node.js runtime (no Node install needed)
-    - src/ + package.json         : Node.js backend source files
-  The target PC needs neither Python nor Node.js.
+  ModelPort is a pure Python application with zero third-party runtime
+  dependencies. The portable package contains:
+    - ModelPort.exe + _internal/  : Tkinter desktop UI and Python backend bundled by PyInstaller
+    - src\resources\              : JSON schema resource file
+    - README.md, LICENSE
+  The target PC needs neither Python nor any other runtime.
 
-  Build machine requirements: Python 3.10+ with Tkinter, and network access
-  (or a local Node.js zip via -NodeZip). PyInstaller is installed into a local
-  .venv\ build virtualenv when not already available.
-
-.EXAMPLE
-  powershell -ExecutionPolicy Bypass -File build-portable.ps1
+  Build machine requirements: Python 3.10+ with Tkinter and network access
+  (PyInstaller is installed into a local .venv\ build virtualenv when not
+  already available).
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File build-portable.ps1 -NodeVersion 24.11.0
+  powershell -ExecutionPolicy Bypass -File build.ps1
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File build-portable.ps1 -NodeZip C:\path\node.zip
-
-.EXAMPLE
-  powershell -ExecutionPolicy Bypass -File build-portable.ps1 -Python C:\Python312\python.exe
+  powershell -ExecutionPolicy Bypass -File build.ps1 -Python C:\Python312\python.exe
 #>
 [CmdletBinding()]
 param(
     # Python 3.10+ (with Tkinter) used as the build interpreter. Empty = auto-detect.
     [string]$Python = "",
-    # Node.js version to bundle, e.g. 24.11.0. Empty = newest LTS.
-    [string]$NodeVersion = "",
-    # Local node-vX-win-x64.zip to use instead of downloading.
-    [string]$NodeZip = "",
     # Output folder / zip name.
     [string]$Name = "ModelPort-portable-win-x64",
     [string]$DistDir = "dist"
@@ -94,21 +85,6 @@ function Resolve-ToolPython([string]$basePython) {
     return $venvPy
 }
 
-function Resolve-NodeVersion {
-    if ($NodeVersion) { return $NodeVersion.TrimStart("v") }
-    Write-Host "[build] Looking up the newest Node.js LTS release..." -ForegroundColor Cyan
-    $index = Invoke-RestMethod -Uri "https://nodejs.org/dist/index.json" -UseBasicParsing
-    $entry = $index | Where-Object { $_.lts } | Select-Object -First 1
-    if (-not $entry) { throw "Could not determine the current Node.js LTS version." }
-    return $entry.version.TrimStart("v")
-}
-
-function Get-NodeLicense([System.IO.DirectoryInfo]$nodeDir) {
-    $license = Join-Path $nodeDir.FullName "LICENSE"
-    if (Test-Path -LiteralPath $license) { return $license }
-    return $null
-}
-
 try {
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
@@ -116,111 +92,91 @@ try {
     $basePython = Resolve-BuildPython
     $toolPython = Resolve-ToolPython $basePython
 
-    # ---- 1. build the Tkinter desktop frontend ---------------------------
+    # ---- 1. build the Tkinter desktop UI + Python backend ----------------
     #     PyInstaller reads data files relative to the source, but imports the
-    #     flat frontend modules through --paths.
+    #     flat frontend modules through --paths. The pure Python backend lives
+    #     under src\core and src\server and is collected as submodules.
     $pyiDist = Join-Path $tmp "pyi-dist"
     $pyiWork = Join-Path $tmp "pyi-build"
     $pyiSpec = Join-Path $tmp "pyi-spec"
     New-Item -ItemType Directory -Force -Path $pyiDist, $pyiWork, $pyiSpec | Out-Null
 
-    Write-Host "[build] Bundling desktop frontend with PyInstaller..." -ForegroundColor Cyan
+    Write-Host "[build] Bundling desktop app with PyInstaller..." -ForegroundColor Cyan
     $frontendDir = Join-Path $root "src\frontend"
+    $srcDir = Join-Path $root "src"
     $iconPath = Join-Path $frontendDir "icon.png"
     if (-not (Test-Path -LiteralPath $iconPath)) { throw "Missing required file: src\frontend\icon.png" }
 
     & $toolPython -m PyInstaller --noconfirm --clean --windowed --name ModelPort `
         --distpath $pyiDist --workpath $pyiWork --specpath $pyiSpec `
-        --paths $frontendDir `
+        --paths $frontendDir --paths $srcDir `
         --add-data "$iconPath;." `
         --hidden-import theme --hidden-import backend --hidden-import app `
         --hidden-import page_models --hidden-import page_review --hidden-import page_targets `
-        --hidden-import palette --hidden-import dialogs --hidden-import util `
+        --hidden-import dialogs --hidden-import util `
+        --collect-submodules core --collect-submodules server `
         (Join-Path $frontendDir "modelport.py")
-    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed to build the desktop frontend." }
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed to build the desktop app." }
 
     $frontendBuild = Join-Path $pyiDist "ModelPort"
     $frontendExe = Join-Path $frontendBuild "ModelPort.exe"
     if (-not (Test-Path -LiteralPath $frontendExe)) { throw "PyInstaller output is missing ModelPort.exe." }
 
-    # ---- 2. get node.exe -------------------------------------------------
-    $extract = Join-Path $tmp "extract"
-    if ($NodeZip) {
-        if (-not (Test-Path $NodeZip)) { throw "Node zip not found: $NodeZip" }
-        Write-Host "[build] Using local Node.js archive: $NodeZip" -ForegroundColor Cyan
-        $zip = $NodeZip
-        $ver = "local"
-    }
-    else {
-        $ver = Resolve-NodeVersion
-        $zip = Join-Path $tmp "node.zip"
-        $url = "https://nodejs.org/dist/v$ver/node-v$ver-win-x64.zip"
-        Write-Host "[build] Downloading Node.js v$ver (win-x64)..." -ForegroundColor Cyan
-        Write-Host "        $url"
-        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-    }
-
-    Write-Host "[build] Extracting Node.js..." -ForegroundColor Cyan
-    Expand-Archive -Path $zip -DestinationPath $extract -Force
-
-    $nodeExe = Get-ChildItem -Path $extract -Recurse -Filter "node.exe" -File | Select-Object -First 1
-    if (-not $nodeExe) { throw "node.exe not found inside the archive." }
-    Write-Host ("[build] node.exe: {0} ({1:N1} MB)" -f $nodeExe.FullName, ($nodeExe.Length / 1MB))
-
-    # ---- 3. stage the app ------------------------------------------------
-    # Layout (ModelPort.exe locates runtime/, src/ and package.json next to itself):
+    # ---- 2. stage the app ------------------------------------------------
+    # Layout (ModelPort.exe locates src\resources next to itself):
     #   ModelPort.exe
-    #   _internal/       (PyInstaller Python + Tcl/Tk runtime)
-    #   runtime/node.exe
-    #   src/cli.mjs, src/server, src/core, src/resources
-    #   package.json, README.md, LICENSE
+    #   _internal/          (PyInstaller Python + Tcl/Tk runtime + core/server modules)
+    #   src\resources\modelport.schema.json
+    #   README.md, LICENSE
     $stage = Join-Path $tmp $Name
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
     Copy-Item -Path (Join-Path $frontendBuild "*") -Destination $stage -Recurse -Force
 
     $stageSrc = Join-Path $stage "src"
-    New-Item -ItemType Directory -Force -Path $stageSrc | Out-Null
-    $backendFiles = @("cli.mjs")
-    foreach ($file in $backendFiles) {
-        $srcFile = Join-Path $root "src\$file"
-        if (-not (Test-Path -LiteralPath $srcFile)) { throw "Missing required file: src\$file" }
-        Copy-Item -Path $srcFile -Destination (Join-Path $stageSrc $file) -Force
-    }
-    foreach ($dir in @("server", "core", "resources")) {
-        $srcDir = Join-Path $root "src\$dir"
-        if (-not (Test-Path -LiteralPath $srcDir)) { throw "Missing required directory: src\$dir" }
-        Copy-Item -Path $srcDir -Destination (Join-Path $stageSrc $dir) -Recurse -Force
-    }
-    foreach ($file in @("package.json", "README.md", "LICENSE")) {
+    $stageResources = Join-Path $stageSrc "resources"
+    New-Item -ItemType Directory -Force -Path $stageResources | Out-Null
+    $resourcesDir = Join-Path $srcDir "resources"
+    if (-not (Test-Path -LiteralPath $resourcesDir)) { throw "Missing required directory: src\resources" }
+    Copy-Item -Path (Join-Path $resourcesDir "*") -Destination $stageResources -Recurse -Force
+    foreach ($file in @("README.md", "LICENSE")) {
         $srcFile = Join-Path $root $file
         if (-not (Test-Path -LiteralPath $srcFile)) { throw "Missing required file: $file" }
         Copy-Item -Path $srcFile -Destination (Join-Path $stage $file) -Force
     }
 
-    $runtimeDir = Join-Path $stage "runtime"
-    New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
-    Copy-Item -Path $nodeExe.FullName -Destination (Join-Path $runtimeDir "node.exe") -Force
-    $nodeLicense = Get-NodeLicense $nodeExe.Directory
-    if ($nodeLicense) {
-        Copy-Item -Path $nodeLicense -Destination (Join-Path $runtimeDir "NODE-LICENSE.txt") -Force
-    }
-
-    # ---- 4. zip ----------------------------------------------------------
+    # ---- 3. zip ----------------------------------------------------------
     $outDir = Join-Path $root $DistDir
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $zipOut = Join-Path $outDir "$Name.zip"
     if (Test-Path -LiteralPath $zipOut) { Remove-Item -Force -LiteralPath $zipOut }
 
     Write-Host "[build] Compressing..." -ForegroundColor Cyan
-    Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipOut
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $zipOut) { Remove-Item -Force -LiteralPath $zipOut }
+            [System.IO.Compression.ZipFile]::CreateFromDirectory(
+                $stage,
+                $zipOut,
+                [System.IO.Compression.CompressionLevel]::Optimal,
+                $false
+            )
+            break
+        }
+        catch {
+            if ($attempt -eq 3) { throw }
+            Write-Host "[build] Compression failed (attempt $attempt), retrying..." -ForegroundColor Yellow
+            Start-Sleep -Milliseconds 800
+        }
+    }
 
     $info = Get-Item -LiteralPath $zipOut
     Write-Host ""
     Write-Host "[build] Done." -ForegroundColor Green
     Write-Host ("        {0}  ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB))
     Write-Host "        Unzip anywhere, then double-click ModelPort.exe."
-    Write-Host "        The target PC needs neither Python nor Node.js."
+    Write-Host "        The target PC needs neither Python nor any other runtime."
 }
 catch {
     Write-Host ""
