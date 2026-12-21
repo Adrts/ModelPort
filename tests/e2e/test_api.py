@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -23,34 +24,37 @@ from modelport.core.yaml import parse_yaml
 from tests.support.mock_provider import start_mock_provider
 
 
-def find_item(items, key, value):
+def find_item(items: Any, key: str, value: Any) -> Any:
     for item in items:
         if isinstance(item, dict) and item.get(key) == value:
             return item
     return None
 
 
-def read_text(path):
+def read_text(path: Any) -> str:
     return Path(path).read_bytes().decode("utf-8")
 
 
-def write_text(path, text):
+def write_text(path: Any, text: str) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(target, "wb") as handle:
         handle.write(text.encode("utf-8"))
 
 
-def json_text(value, pretty=False):
+def json_text(value: Any, pretty: bool = False) -> str:
     if pretty:
         return json.dumps(value, ensure_ascii=False, indent=2)
     return json.dumps(value, ensure_ascii=False)
 
 
 class ApiTests(unittest.TestCase):
-    mock = None
-    app = None
-    openai_connection = None
+    mock: Any = None
+    app: Any = None
+    openai_connection: Any = None
+    temp_root: Path
+    home: str
+    data_dir: str
 
     @classmethod
     def setUpClass(cls):
@@ -113,7 +117,7 @@ class ApiTests(unittest.TestCase):
             else:
                 os.environ[key] = value
 
-    def request(self, pathname, method="GET", body=None):
+    def request(self, pathname: str, method: str = "GET", body: Any = None) -> tuple[int, Any]:
         try:
             result = self.app["dispatch"](method, pathname, {} if body is None else body)
             payload = result.get("payload")
@@ -139,19 +143,19 @@ class ApiTests(unittest.TestCase):
                 }
             }
 
-    def create_connection(self, body):
+    def create_connection(self, body: Any) -> dict[str, Any]:
         status, payload = self.request("/api/connections", method="POST", body=body)
         self.assertEqual(status, 201, json_text(payload))
         return payload["connection"]
 
-    def discover(self, connection):
+    def discover(self, connection: Any) -> dict[str, Any]:
         status, payload = self.request(
             f"/api/connections/{connection['id']}/discover", method="POST", body={}
         )
         self.assertEqual(status, 200, json_text(payload))
         return payload
 
-    def plan(self, body):
+    def plan(self, body: Any) -> tuple[int, Any]:
         return self.request("/api/plan", method="POST", body=body)
 
     # 1

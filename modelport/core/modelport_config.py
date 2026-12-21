@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+from typing import Any
 
 from .enrich import apply_overrides, validate_overrides
 from .heuristics import pretty_model_name
@@ -61,10 +62,10 @@ def normalize_limits(input_value=None, warnings=None):
     return limits
 
 
-DEFAULT_AGENT_OPTIONS = default_agent_options()
+DEFAULT_AGENT_OPTIONS: dict[str, dict[str, Any]] = default_agent_options()
 
 
-def _clone(value):
+def _clone(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _clone(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -74,7 +75,7 @@ def _clone(value):
 
 def normalize_agent_options(input_value=None, warnings=None):
     warnings = warnings if warnings is not None else []
-    out = _clone(DEFAULT_AGENT_OPTIONS)
+    out: dict[str, dict[str, Any]] = _clone(DEFAULT_AGENT_OPTIONS)
     if input_value is None:
         return out
     if not isinstance(input_value, dict):
@@ -140,7 +141,7 @@ def _normalize_model(raw, provider_id, warnings):
     else:
         reasoning_efforts = []
 
-    model = {"id": model_id, "name": name}
+    model: dict[str, Any] = {"id": model_id, "name": name}
     if context_window is not None:
         model["contextWindow"] = context_window
     if max_output is not None:
@@ -237,7 +238,7 @@ def _normalize_provider(raw, used_ids, warnings):
             continue
         if patch:
             overrides[model_id] = patch
-    provider = {
+    provider: dict[str, Any] = {
         "id": provider_id,
         "name": name,
         "protocol": protocol,

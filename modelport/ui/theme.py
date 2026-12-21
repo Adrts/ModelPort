@@ -270,7 +270,9 @@ def danger_button(parent, text, command, **kwargs):
 
 
 def entry(parent, textvariable=None, width=24, **kwargs):
-    return ttk.Entry(parent, textvariable=textvariable, width=width, **kwargs)
+    if textvariable is not None:
+        kwargs["textvariable"] = textvariable
+    return ttk.Entry(parent, width=width, **kwargs)
 
 
 def combo(parent, textvariable, values, width=18, **kwargs):

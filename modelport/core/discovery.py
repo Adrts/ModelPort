@@ -5,6 +5,7 @@ import errno
 import functools
 import json
 import re
+from typing import Any
 import socket
 import time
 import urllib.error
@@ -226,7 +227,8 @@ def normalize_raw_model(raw, protocol):
     modalities = _first_truthy(raw.get("modalities"), raw.get("architecture"), raw.get("capabilities"))
     if not isinstance(modalities, dict):
         modalities = {}
-    capabilities = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
+    raw_capabilities = raw.get("capabilities")
+    capabilities: dict[str, Any] = raw_capabilities if isinstance(raw_capabilities, dict) else {}
     input_modalities = _first_truthy(
         raw.get("input_modalities"),
         raw.get("inputModalities"),
@@ -304,6 +306,12 @@ def normalize_raw_model(raw, protocol):
     else:
         reasoning_efforts = []
 
+    raw_limits = raw.get("limits")
+    limits_obj: dict[str, Any] = raw_limits if isinstance(raw_limits, dict) else {}
+    raw_limit = raw.get("limit")
+    limit_obj: dict[str, Any] = raw_limit if isinstance(raw_limit, dict) else {}
+    raw_top = raw.get("top_provider")
+    top_obj: dict[str, Any] = raw_top if isinstance(raw_top, dict) else {}
     if isinstance(input_modalities, list) or isinstance(output_modalities, list):
         modalities_out = {
             "input": [js_str(x) for x in input_modalities] if isinstance(input_modalities, list) else ["text"],
@@ -325,18 +333,18 @@ def normalize_raw_model(raw, protocol):
             raw.get("max_context_tokens"),
             raw.get("max_model_len"),
             raw.get("inputTokenLimit"),
-            (raw.get("limits") or {}).get("context") if isinstance(raw.get("limits"), dict) else None,
-            (raw.get("limit") or {}).get("context") if isinstance(raw.get("limit"), dict) else None,
-            (raw.get("top_provider") or {}).get("context_length") if isinstance(raw.get("top_provider"), dict) else None,
+            limits_obj.get("context"),
+            limit_obj.get("context"),
+            top_obj.get("context_length"),
         ),
         "maxOutput": _first_number(
             raw.get("max_output_tokens"),
             raw.get("maxOutputTokens"),
             raw.get("max_completion_tokens"),
             raw.get("outputTokenLimit"),
-            (raw.get("limits") or {}).get("output") if isinstance(raw.get("limits"), dict) else None,
-            (raw.get("limit") or {}).get("output") if isinstance(raw.get("limit"), dict) else None,
-            (raw.get("top_provider") or {}).get("max_completion_tokens") if isinstance(raw.get("top_provider"), dict) else None,
+            limits_obj.get("output"),
+            limit_obj.get("output"),
+            top_obj.get("max_completion_tokens"),
         ),
         "vision": vision,
         "reasoning": reasoning,
@@ -420,7 +428,8 @@ def _discover_anthropic(connection, api_key):
         )
         response = fetch_json(endpoint, connection=connection, api_key=api_key)
         payload = response["json"]
-        data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), list) else []
+        raw_data = payload.get("data") if isinstance(payload, dict) else None
+        data = raw_data if isinstance(raw_data, list) else []
         collected.extend(data)
         if not isinstance(payload, dict) or not payload.get("has_more") or not payload.get("last_id") or len(data) == 0:
             break

@@ -4,6 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
+from typing import TYPE_CHECKING, Any, Literal
 
 from .theme import (
     ACCENT,
@@ -41,6 +42,32 @@ STATUS_LABELS = {"new": "新建", "update": "更新", "unchanged": "无变化"}
 
 
 class ReviewMixin:
+    if TYPE_CHECKING:
+        root: Any
+        api: Any
+        plan: Any
+        plan_applied: bool
+        applied_results: Any
+        targets: Any
+        selection: Any
+        limits: Any
+        reasoning_mode: str
+        capability_modes: Any
+        mode: str
+        to_review_btn: Any
+        _busy_button: Any
+        flash_status: Any
+        open_reveal_dialog: Any
+        options_for: Any
+        refresh_state_async: Any
+        render_all: Any
+        run_async: Any
+        selected_total: Any
+        show_error: Any
+        show_preview_view: Any
+        show_workspace_view: Any
+        target_effective: Any
+
     def build_preview_workspace(self, parent):
         parent.configure(style="TFrame")
         parent.grid_rowconfigure(3, weight=1)
@@ -104,11 +131,12 @@ class ReviewMixin:
         self.files_tree = ttk.Treeview(
             tree_wrap, columns=("status", "target", "file"), show="headings", selectmode="browse",
         )
-        for col, text, width, min_w, stretch, anchor in [
+        columns: list[tuple[str, str, int, int, bool, Literal["w", "e"]]] = [
             ("status", "状态", 44, 42, False, "w"),
             ("target", "目标", 120, 108, False, "w"),
             ("file", "文件", 150, 90, True, "w"),
-        ]:
+        ]
+        for col, text, width, min_w, stretch, anchor in columns:
             self.files_tree.heading(col, text=text, anchor=anchor)
             self.files_tree.column(
                 col, width=px(width), minwidth=px(min_w), stretch=stretch, anchor=anchor,

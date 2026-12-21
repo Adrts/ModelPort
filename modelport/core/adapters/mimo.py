@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..targets import target_metadata
 from ..util import OrderedSet, js_json_dumps, js_keys, js_values, parse_jsonc
@@ -39,9 +40,10 @@ def _mimo_base_url(protocol, base_url):
 
 
 def _build_provider(entry, options, include_costs, limits, warnings, managed_headers=None):
-    existing = entry.get("existingProvider") or {}
-    existing_options = existing.get("options") if isinstance(existing.get("options"), dict) else {}
-    settings = dict(existing_options)
+    existing: dict[str, Any] = entry.get("existingProvider") or {}
+    raw_options = existing.get("options")
+    existing_options: dict[str, Any] = raw_options if isinstance(raw_options, dict) else {}
+    settings: dict[str, Any] = dict(existing_options)
     settings["baseURL"] = _mimo_base_url(entry["connection"]["protocol"], entry["connection"]["baseUrl"])
     key_mode = options.get("keyMode")
     if key_mode == "env":

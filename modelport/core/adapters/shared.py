@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..protocols import PROTOCOLS
 from ..util import (
@@ -73,7 +74,7 @@ def resolve_model_limits(model, limits=None):
     context_cap_value = js_round(context_cap) if has_context_cap else None
     if raw_context is None:
         context_window = context_cap_value
-    elif has_context_cap:
+    elif has_context_cap and context_cap_value is not None:
         context_window = min(raw_context, context_cap_value)
     else:
         context_window = raw_context
@@ -82,7 +83,7 @@ def resolve_model_limits(model, limits=None):
     cap_value = js_round(cap) if has_cap else None
     if raw_output is None:
         max_output = cap_value
-    elif has_cap:
+    elif has_cap and cap_value is not None:
         max_output = min(raw_output, cap_value)
     else:
         max_output = raw_output
@@ -111,14 +112,14 @@ def formatted_cost(model):
 
 
 def opencode_capabilities(model):
-    caps = {}
+    caps: dict[str, Any] = {}
     if isinstance(model.get("tools"), bool):
         caps["tools"] = model["tools"]
     if isinstance(model.get("vision"), bool):
         caps["input"] = ["text", "image"] if model["vision"] else ["text"]
     caps["output"] = ["text"]
     if model.get("reasoning") is True:
-        reasoning = {"supported": True}
+        reasoning: dict[str, Any] = {"supported": True}
         efforts_raw = model.get("reasoningEfforts")
         if isinstance(efforts_raw, list) and efforts_raw:
             efforts = [x for x in efforts_raw if isinstance(x, str) and x not in ("none", "default")]

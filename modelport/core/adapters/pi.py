@@ -1,6 +1,8 @@
 """Pi adapter: writes ~/.pi/agent/models.json providers."""
 from __future__ import annotations
 
+from typing import Any
+
 from ..targets import target_metadata
 from ..util import OrderedSet, js_json_dumps, js_keys, js_values, parse_jsonc
 from .shared import PROTOCOLS, formatted_cost, merge_headers, resolve_model_limits, target_base_url
@@ -49,7 +51,7 @@ def _build(ctx):
     context_capped_count = 0
     paths = _choose_paths(ctx)
     existing_text = ctx["readFile"](paths["models"])
-    models_doc = {"$schema": "https://pi.dev/schemas/models.schema.json"}
+    models_doc: dict[str, Any] = {"$schema": "https://pi.dev/schemas/models.schema.json"}
     if existing_text and existing_text.strip():
         models_doc = parse_jsonc(existing_text, label=paths["models"])["value"]
         if not isinstance(models_doc, dict):

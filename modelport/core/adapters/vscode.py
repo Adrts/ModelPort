@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from typing import Any, TypeGuard
 
 from ..targets import target_metadata
 from ..util import OrderedSet, js_items, js_json_dumps, js_str, js_trim, js_truthy, parse_jsonc
@@ -69,7 +70,7 @@ def _choose_path(ctx):
     return ctx["configPaths"]["vscode"]["config"]
 
 
-def _is_plain_object(value):
+def _is_plain_object(value: object) -> TypeGuard[dict[str, Any]]:
     return isinstance(value, dict)
 
 
