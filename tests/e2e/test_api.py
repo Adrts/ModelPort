@@ -1630,7 +1630,7 @@ class ApiTests(unittest.TestCase):
             }
         )
         self.assertEqual(status, 200, json_text(plan_payload))
-        status, apply_payload = self.request(
+        status, _ = self.request(
             "/api/apply", method="POST", body={"planId": plan_payload["plan"]["id"], "backup": True}
         )
         self.assertEqual(status, 200)
@@ -1852,7 +1852,7 @@ class ApiTests(unittest.TestCase):
     # 29
     def test_029_backs_up_and_restores_a_changed_config(self):
         connection = self.__class__.openai_connection
-        status, payload = self.request(
+        status, _ = self.request(
             f"/api/connections/{connection['id']}/overrides",
             method="PUT",
             body={"overrides": {"mock-text-1": {"contextWindow": 64000}}},
@@ -1870,7 +1870,7 @@ class ApiTests(unittest.TestCase):
             }
         )
         self.assertEqual(status, 200, json_text(plan_payload))
-        status, apply_payload = self.request(
+        status, _ = self.request(
             "/api/apply",
             method="POST",
             body={"planId": plan_payload["plan"]["id"], "backup": True},

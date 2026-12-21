@@ -77,10 +77,12 @@ def js_number_to_string(value) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
-        if abs(value) >= 10**21:
-            value = float(value)
-        else:
+        if abs(value) < 10**21:
             return str(value)
+        try:
+            value = float(value)
+        except OverflowError:
+            return "Infinity" if value > 0 else "-Infinity"
     if isinstance(value, float):
         if math.isnan(value):
             return "NaN"
@@ -159,14 +161,24 @@ def js_number(value):
 
 
 def is_finite_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        return abs(value) <= 1.7976931348623157e308
+    return math.isfinite(value)
 
 
 def is_js_integer(value) -> bool:
-    return is_finite_number(value) and float(value).is_integer()
+    if not is_finite_number(value):
+        return False
+    if isinstance(value, int):
+        return True
+    return float(value).is_integer()
 
 
 def js_round(value) -> int:
+    if isinstance(value, int):
+        return value
     return int(math.floor(value + 0.5))
 
 
@@ -254,7 +266,8 @@ def _dump_compact(value) -> str:
     if isinstance(value, (int, float)):
         if isinstance(value, float) and not math.isfinite(value):
             return "null"
-        return js_number_to_string(value)
+        text = js_number_to_string(value)
+        return "null" if text in ("Infinity", "-Infinity", "NaN") else text
     if isinstance(value, (list, tuple)):
         return "[" + ",".join(_dump_compact(item) for item in value) + "]"
     if isinstance(value, dict):
@@ -277,7 +290,8 @@ def _dump_pretty(value, indent: int, level: int) -> str:
     if isinstance(value, (int, float)):
         if isinstance(value, float) and not math.isfinite(value):
             return "null"
-        return js_number_to_string(value)
+        text = js_number_to_string(value)
+        return "null" if text in ("Infinity", "-Infinity", "NaN") else text
     pad = " " * (indent * (level + 1))
     close_pad = " " * (indent * level)
     if isinstance(value, (list, tuple)):
@@ -442,7 +456,6 @@ def parse_jsonc(text, *, label: str = "JSON"):
     cleaned = strip_trailing_commas(without_comments)
     try:
         value = json.loads(cleaned, parse_constant=_reject_constant)
-        return {"value": value, "hadComments": had_comments}
     except json.JSONDecodeError as error:
         pos = error.pos
         before = cleaned[:pos]
@@ -453,6 +466,24 @@ def parse_jsonc(text, *, label: str = "JSON"):
         raise UserError(f"{label} 解析失败{hint}：{error.msg}", code="invalid_json") from None
     except ValueError as error:
         raise UserError(f"{label} 解析失败：{error}", code="invalid_json") from None
+    except RecursionError:
+        raise UserError(f"{label} 解析失败：嵌套层级过深", code="invalid_json") from None
+    if not _json_within_depth(value, 256):
+        raise UserError(f"{label} 解析失败：嵌套层级过深", code="invalid_json")
+    return {"value": value, "hadComments": had_comments}
+
+
+def _json_within_depth(value, limit: int) -> bool:
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > limit:
+            return False
+        if isinstance(current, dict):
+            stack.extend((item, depth + 1) for item in current.values())
+        elif isinstance(current, list):
+            stack.extend((item, depth + 1) for item in current)
+    return True
 
 
 def read_text(path) -> str:
@@ -556,7 +587,7 @@ def normalize_base_url(input_value) -> str:
     if not host:
         raise UserError(f"提供商地址不是合法 URL：{input_value}", code="invalid_url")
     if port:
-        if not port.isdigit():
+        if len(port) > 5 or not port.isdigit():
             raise UserError(f"提供商地址不是合法 URL：{input_value}", code="invalid_url")
         port_num = int(port)
         if (scheme == "http" and port_num == 80) or (scheme == "https" and port_num == 443):

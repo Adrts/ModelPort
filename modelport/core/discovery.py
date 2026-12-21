@@ -4,7 +4,6 @@ from __future__ import annotations
 import errno
 import functools
 import json
-import math
 import re
 import socket
 import time
@@ -152,7 +151,7 @@ def fetch_json(url, *, connection, api_key, method="GET", body=None, timeout_ms=
     if text:
         try:
             parsed = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             parsed = None
     if not (200 <= int(status) < 300):
         snippet = mask_secret_text(re.sub(r"\s+", " ", text[:300]).strip(), [api_key])
@@ -349,7 +348,7 @@ def normalize_raw_model(raw, protocol):
     }
 
 
-def _extract_list(payload, protocol):
+def _extract_list(payload):
     if isinstance(payload, list):
         return payload
     if not isinstance(payload, dict):
@@ -386,7 +385,7 @@ def _discover_openai(connection, api_key):
     for endpoint in candidates:
         try:
             response = fetch_json(endpoint, connection=connection, api_key=api_key)
-            items = _extract_list(response["json"], connection.get("protocol"))
+            items = _extract_list(response["json"])
             if not items:
                 last_error = UserError(
                     "接口返回成功，但没有找到模型列表。请确认该服务实现了 GET /models。",

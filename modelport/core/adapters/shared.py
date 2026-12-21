@@ -1,7 +1,6 @@
 """Shared adapter helpers (protocol metadata, limits, headers, capabilities)."""
 from __future__ import annotations
 
-import math
 import re
 
 from ..protocols import PROTOCOLS

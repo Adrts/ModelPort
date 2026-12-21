@@ -1,10 +1,9 @@
 """Minimal YAML parser / serializer for Oh My Pi's models.yml (ported from yaml.mjs)."""
 from __future__ import annotations
 
-import math
 import re
 
-from .util import UserError, is_finite_number, js_items, js_json_string, js_number, js_number_to_string, js_str, js_trim
+from .util import UserError, is_finite_number, js_items, js_json_string, js_number, js_number_to_string, js_str
 
 
 def _yaml_error(label, line_no, message):
@@ -412,7 +411,7 @@ class _YamlParser:
         if trimmed[0] in "|>":
             if not re.fullmatch(r"[|>](?:[+-]?\d+|\d+[+-]?|[+-])?", trimmed):
                 self.error(line, "不支持的块标量写法")
-            return self.parse_block_scalar(trimmed, indent, line)
+            return self.parse_block_scalar(trimmed, indent)
         if trimmed[0] in "&*!":
             self.error(line, "暂不支持锚点、别名或标签")
         return _parse_inline(trimmed, {"label": self.label, "lineNo": line["lineNo"]})
@@ -493,7 +492,7 @@ class _YamlParser:
             arr.append(_parse_inline(content, {"label": self.label, "lineNo": line["lineNo"]}))
         return arr
 
-    def parse_block_scalar(self, header, parent_indent, line):
+    def parse_block_scalar(self, header, parent_indent):
         style = header[0]
         modifier = header[1:]
         digit_match = re.search(r"\d+", modifier)
@@ -550,7 +549,10 @@ class _YamlParser:
 def parse_yaml(text, *, label="YAML"):
     scanned = _scan_lines(text, label)
     parser = _YamlParser(scanned)
-    value = parser.parse_document()
+    try:
+        value = parser.parse_document()
+    except RecursionError:
+        raise UserError(f"{label} 解析失败：嵌套层级过深", code="invalid_yaml") from None
     return {"value": value, "hadComments": scanned["hadComments"]}
 
 

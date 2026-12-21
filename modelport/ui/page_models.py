@@ -6,11 +6,8 @@ from tkinter import ttk
 
 from .theme import (
     ACCENT_DARK,
-    ACCENT_SOFT,
     BG,
-    BORDER,
     CARD,
-    DANGER,
     FAINT,
     MUTED,
     SUCCESS,
@@ -306,7 +303,7 @@ class ModelsMixin:
             )
         return models
 
-    def _row_values(self, model, is_selected=False):
+    def _row_values(self, model):
         ctx_val, ctx_capped = self._context_effective(model)
         ctx_text = format_tokens(ctx_val) + (" ↓" if ctx_capped else "")
         out_val, capped = self._output_effective(model)
@@ -320,7 +317,7 @@ class ModelsMixin:
             self._source_info(model),
         )
 
-    def _row_tags(self, model_id, picked):
+    def _row_tags(self, picked):
         return ("picked",) if picked else ()
 
     def _row_icon(self, picked):
@@ -412,8 +409,8 @@ class ModelsMixin:
             for index, model in enumerate(visible):
                 mid = str(model.get("id"))
                 is_selected = mid in chosen
-                values = self._row_values(model, is_selected)
-                tags = self._row_tags(mid, is_selected)
+                values = self._row_values(model)
+                tags = self._row_tags(is_selected)
                 cached = self._models_row_cache.get(mid)
                 if self.models_tree.exists(mid):
                     if cached != (values, tags, is_selected):
@@ -470,8 +467,8 @@ class ModelsMixin:
         key = str(model_id)
         if self.models_tree.exists(key):
             is_selected = key in chosen
-            values = self._row_values(model, is_selected)
-            tags = self._row_tags(key, is_selected)
+            values = self._row_values(model)
+            tags = self._row_tags(is_selected)
             if self._models_row_cache.get(key) != (values, tags, is_selected):
                 self.models_tree.item(
                     key, text="", image=self._row_icon(is_selected), values=values, tags=tags
