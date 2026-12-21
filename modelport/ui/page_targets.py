@@ -4,7 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from theme import (
+from .theme import (
     ACCENT_DARK,
     BG,
     CARD,
@@ -21,7 +21,7 @@ from theme import (
     primary_button,
     secondary_button,
 )
-from util import format_tokens
+from .util import format_tokens
 
 REASONING_OPTIONS = [("跟随", "follow"), ("开启", "on"), ("关闭", "off")]
 CAP_OPTIONS = [("跟随", "follow"), ("开启", "on"), ("关闭", "off")]

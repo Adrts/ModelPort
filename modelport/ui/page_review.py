@@ -5,7 +5,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-from theme import (
+from .theme import (
     ACCENT,
     ACCENT_DARK,
     ACCENT_SOFT,
@@ -36,7 +36,7 @@ from theme import (
     secondary_button,
     small_button,
 )
-from util import basename, copy_to_clipboard
+from .util import basename, copy_to_clipboard
 
 STATUS_LABELS = {"new": "新建", "update": "更新", "unchanged": "无变化"}
 
@@ -335,7 +335,7 @@ class ReviewMixin:
         data = self._hints_payload
         if not data:
             return
-        from dialogs import HintsDialog
+        from .dialogs import HintsDialog
 
         HintsDialog(
             self, data.get("path", ""), data.get("warnings") or [], data.get("notes") or [], data.get("meta", "")

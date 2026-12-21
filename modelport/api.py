@@ -6,13 +6,12 @@ import platform as _platform
 import re
 import sys
 import threading
-from pathlib import Path
 
-from core import APP_NAME, APP_VERSION
-from core.adapters.shared import PROTOCOLS
-from core.discovery import discover_models, probe_model
-from core.enrich import apply_overrides, validate_overrides
-from core.modelport_config import (
+from modelport import APP_NAME, APP_VERSION, resource_path
+from modelport.core.adapters.shared import PROTOCOLS
+from modelport.core.discovery import discover_models, probe_model
+from modelport.core.enrich import apply_overrides, validate_overrides
+from modelport.core.modelport_config import (
     SCHEMA_FILENAME,
     config_from_state,
     config_paths as config_file_paths,
@@ -23,14 +22,11 @@ from core.modelport_config import (
     state_from_config,
     write_config,
 )
-from core.paths import config_paths, platform_name, resolve_data_dir, resolve_home
-from core.planner import Planner
-from core.store import Store
-from core.util import UserError, js_str, js_trim, js_truthy, normalize_base_url, now_iso, slugify
-from core.vault import Vault
-
-_HERE = Path(__file__).resolve().parent
-_SRC_DIR = _HERE.parent
+from modelport.core.paths import config_paths, platform_name, resolve_data_dir, resolve_home
+from modelport.core.planner import Planner
+from modelport.core.store import Store
+from modelport.core.util import UserError, js_str, js_trim, js_truthy, normalize_base_url, now_iso, slugify
+from modelport.core.vault import Vault
 
 RESERVED_PROVIDER_IDS = {
     "openai",
@@ -40,24 +36,6 @@ RESERVED_PROVIDER_IDS = {
     "amazon-bedrock-runtime",
     "gcp",
 }
-
-
-def _bundled_dir() -> Path:
-    candidates = []
-    if getattr(sys, "frozen", False):
-        root = Path(sys.executable).resolve().parent
-        candidates.extend(
-            [
-                root / "src" / "resources",
-                Path(getattr(sys, "_MEIPASS", "")) / "resources",
-                Path(getattr(sys, "_MEIPASS", "")) / "src" / "resources",
-            ]
-        )
-    candidates.extend([_SRC_DIR / "resources", _SRC_DIR.parent / "src" / "resources"])
-    for candidate in candidates:
-        if (candidate / SCHEMA_FILENAME).is_file():
-            return candidate
-    return _SRC_DIR / "resources"
 
 
 def _validate_protocol(value):
@@ -169,7 +147,7 @@ def create_core():
     vault = Vault(data_dir).load()
     paths = config_paths(home, env)
     cfg_paths = config_file_paths(data_dir)
-    ensure_schema_file(data_dir, _bundled_dir() / SCHEMA_FILENAME)
+    ensure_schema_file(data_dir, resource_path(SCHEMA_FILENAME))
     config_error = None
     config_meta = {
         "path": cfg_paths["path"],

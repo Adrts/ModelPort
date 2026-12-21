@@ -5,8 +5,8 @@ import json
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-import theme
-from theme import (
+from . import theme
+from .theme import (
     ACCENT,
     ACCENT_DARK,
     BG,
@@ -31,7 +31,7 @@ from theme import (
     primary_button,
     secondary_button,
 )
-from util import copy_to_clipboard, format_size, format_time, format_tokens
+from .util import copy_to_clipboard, format_size, format_time, format_tokens
 
 class BaseDialog:
     def __init__(self, app, title: str, width: int, height: int, resizable=True):

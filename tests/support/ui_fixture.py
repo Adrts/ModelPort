@@ -12,16 +12,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-try:
-    from .mock_provider import start_mock_provider
-except ImportError:  # run as a script
-    from mock_provider import start_mock_provider
-
-from server.app import create_core
+from modelport.api import create_core
+from tests.support.mock_provider import start_mock_provider
 
 
 def main():

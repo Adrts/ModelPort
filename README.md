@@ -77,7 +77,7 @@ ModelPort 是一个**完全在本机运行的桌面软件**。给它一组 **Bas
 需要本机已有 **Python 3.10+（带 Tkinter，系统安装的 Python 默认自带）**：
 
 ```bash
-python src/frontend/modelport.py
+python -m modelport
 ```
 
 也可以使用启动脚本：

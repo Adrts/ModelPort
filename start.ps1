@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   Keep in sync with start.cmd and start.sh — same flags and runtime lookup.
-  Launches the Tkinter desktop UI (src/frontend/modelport.py); the local Python
+  Launches the Tkinter desktop UI with `python -m modelport`; the local Python
   backend runs in-process automatically.
 #>
 
@@ -72,8 +72,7 @@ if (-not $python) {
 }
 
 # ---------- run native desktop window ----------
-$script = Join-Path $dir "src\frontend\modelport.py"
-$pargs = @("`"$script`"")
+$pargs = @("-m", "modelport")
 if ([System.IO.Path]::GetFileNameWithoutExtension($python) -in @("py", "pyw")) {
     $pargs = @("-3") + $pargs
 }

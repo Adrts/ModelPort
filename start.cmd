@@ -76,9 +76,8 @@ rem  and never holds the caller's stdout/stderr pipes open (same as start.ps1
 rem  and start.sh: the launcher exits immediately after opening the window).
 set "MP_PY=%PY_EXE%"
 set "MP_PYARGS=%PY_ARGS%"
-set "MP_SCRIPT=%~dp0src\frontend\modelport.py"
 set "MP_DIR=%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$a=@(); if($env:MP_PYARGS){$a+=$env:MP_PYARGS}; $a+=([char]34+$env:MP_SCRIPT+[char]34); Start-Process -FilePath $env:MP_PY -ArgumentList $a -WorkingDirectory $env:MP_DIR | Out-Null"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$a=@(); if($env:MP_PYARGS){$a+=$env:MP_PYARGS}; $a+=@('-m','modelport'); Start-Process -FilePath $env:MP_PY -ArgumentList $a -WorkingDirectory $env:MP_DIR | Out-Null"
 exit /b %errorlevel%
 
 rem ---------- exit paths ----------

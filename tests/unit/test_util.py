@@ -7,19 +7,18 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from core.adapters.shared import merge_headers, resolve_model_limits, target_base_url
-from core.cap_badges import capability_badges
-from core.capability_modes import apply_capability_modes, normalize_capability_modes
-from core.diff import unified_diff
-from core.heuristics import is_chat_model, pretty_model_name
-from core.modelport_config import normalize_limits, state_from_config
-from core.paths import config_paths
-from core.reasoning_mode import apply_reasoning_mode, normalize_reasoning_mode
-from core.util import (
+from modelport.core.adapters.shared import merge_headers, resolve_model_limits, target_base_url
+from modelport.core.cap_badges import capability_badges
+from modelport.core.capability_modes import apply_capability_modes, normalize_capability_modes
+from modelport.core.diff import unified_diff
+from modelport.core.heuristics import is_chat_model, pretty_model_name
+from modelport.core.modelport_config import normalize_limits, state_from_config
+from modelport.core.paths import config_paths
+from modelport.core.reasoning_mode import apply_reasoning_mode, normalize_reasoning_mode
+from modelport.core.util import (
     UserError,
     discovery_url,
     mask_secret_text,
@@ -27,8 +26,8 @@ from core.util import (
     parse_jsonc,
     strip_version_suffix,
 )
-from core.yaml import parse_yaml, stringify_yaml
-from core.yaml_edit import update_dsh_providers, yaml_scalar
+from modelport.core.yaml import parse_yaml, stringify_yaml
+from modelport.core.yaml_edit import update_dsh_providers, yaml_scalar
 
 
 class UtilTests(unittest.TestCase):

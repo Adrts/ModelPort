@@ -18,40 +18,40 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 ## 2. 总体架构
 
 ```
-┌──────────────────────────────────────┐
-│ 桌面界面 (Python + Tkinter)           │
-│ src/frontend/modelport.py            │
-│  app.py / page_*.py / dialogs.py     │
-│  backend.py (Backend / ApiClient)    │
-└───────────────┬──────────────────────┘
-                │ 同进程方法调用：get/post/put/patch/delete
-┌───────────────▼──────────────────────┐
-│ 本地 Python 后端                      │
-│ src/server/app.py  create_core()     │
-│  dispatch(method, pathname, body)    │
-│ src/core/*        领域逻辑            │
-│ src/core/adapters/* 各助手导出        │
-└───────────────┬──────────────────────┘
-                │ 直接读写文件 / urllib 请求
-     ┌──────────┴──────────┐
-     ▼                     ▼
- ~/.modelport/       各助手用户配置
- (state/config/key)  (opencode.json 等)
+┌────────────────────────────────────────┐
+│ 桌面界面 (Python + Tkinter)             │
+│ modelport/ui/main.py  (`python -m modelport`) │
+│  app.py / page_*.py / dialogs.py       │
+│  backend.py (Backend / ApiClient)      │
+└────────────────┬───────────────────────┘
+                 │ 同进程方法调用：get/post/put/patch/delete
+┌────────────────▼───────────────────────┐
+│ 本地 Python 后端                        │
+│ modelport/api.py           create_core() │
+│  dispatch(method, pathname, body)      │
+│ modelport/core/*        领域逻辑        │
+│ modelport/core/adapters/* 各助手导出    │
+└────────────────┬───────────────────────┘
+                 │ 直接读写文件 / urllib 请求
+     ┌───────────┴───────────┐
+     ▼                       ▼
+ ~/.modelport/         各助手用户配置
+ (state/config/key)    (opencode.json 等)
 ```
 
 ### 启动流程
 
-1. 启动脚本或 `python src/frontend/modelport.py` 启动 Tk 窗口（`modelport.py`）。
-2. `backend.Backend.start()` 定位项目根目录，将 `src/` 加入 `sys.path`，导入 `server.app.create_core()` 并创建核心对象；不启动子进程。
-3. `Backend` 返回 `info = {"type":"ready","protocol":1,"transport":"in-process","pid":...}`，前端构造 `MainApp`。
+1. 启动脚本或 `python -m modelport`（`modelport/__main__.py` → `modelport/ui/main.py`）启动 Tk 窗口。
+2. `modelport.ui.backend.Backend.start()` 直接导入 `modelport.api.create_core()` 并在当前进程创建核心对象；不启动子进程。
+3. `Backend` 返回 `info = {"type":"ready","protocol":1,"transport":"in-process"}`，前端构造 `MainApp`。
 4. `MainApp.initial_load()` 调 `GET /api/state` 获取提供商、目标、偏好、协议与备份摘要。
 5. 关闭主窗口时前端调用 `backend.close()`（仅标记关闭），窗口销毁即退出。
 
-### 请求分发（`src/server/app.py`）
+### 请求分发（`modelport/api.py`）
 
-- `dispatch(method, pathname, body)` 返回 `{"status": int, "payload": ...}`，业务错误抛出 `core.util.UserError`（带 `status`、`code`、`details`）。
+- `dispatch(method, pathname, body)` 返回 `{"status": int, "payload": ...}`，业务错误抛出 `modelport.core.util.UserError`（带 `status`、`code`、`details`）。
 - 路由风格沿用原来的逻辑 HTTP 接口（`/api/state`、`/api/plan` 等），便于测试与前端复用。
-- `src/frontend/backend.py` 的 `ApiClient` 捕获 `UserError` 转成 `ApiError(message, status)`；未知异常打印堆栈并返回 500「服务器内部错误」。
+- `modelport/ui/backend.py` 的 `ApiClient` 捕获 `UserError` 转成 `ApiError(message, status)`；未知异常打印堆栈并返回 500「服务器内部错误」。
 - 网络发现/探测在工作线程中同步执行，不阻塞 Tk 主线程；`Store.mutate`、`Vault`、`Planner.plans` 与内部配置同步均有锁保护。
 - 所有文件写入使用二进制安全的原子写入（临时文件 + `os.replace`，Windows 回退直接覆盖），强制 LF 换行，不随平台转换为 CRLF。
 
@@ -64,36 +64,38 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 
 | 路径 | 作用 |
 | --- | --- |
-| `src/frontend/modelport.py` | 桌面入口：DPI 感知、加载窗口、启动后端、进入 `MainApp` |
-| `src/frontend/backend.py` | 加载进程内 Python 后端并实现 `ApiClient` 门面 |
-| `src/frontend/app.py` | 主窗口：三页签 Notebook、侧栏、菜单、状态栏、全局状态与异步刷新 |
-| `src/frontend/page_models.py` | 「1 模型选择」：提供商卡片、搜索/筛选/排序、Treeview 模型表、详情条 |
-| `src/frontend/page_targets.py` | 「2 导出目标」：导出限制卡片、目标清单（启用/密钥写法/自定义路径） |
-| `src/frontend/page_review.py` | 「3 预览与应用」：文件列表、差异/完整视图、复制/显示密钥/导出、应用栏 |
-| `src/frontend/dialogs.py` | 内部配置、配置备份、密钥查看、提示与说明、关于、提供商编辑、模型能力 |
-| `src/frontend/theme.py` | 调色板、DPI 缩放（`init_scale`/`px`）、ttk 样式、自绘复选框图标、Tooltip |
-| `src/frontend/util.py` | token/时间/大小格式化、剪贴板 |
-| `src/server/app.py` | `create_core()`：加载状态、内部配置同步、`dispatch()` 路由 |
-| `src/core/util.py` | JS 兼容语义工具（JSON/YAML 输出、数字/字符串/换行、原子写、密钥打码等）与 `UserError` |
-| `src/core/protocols.py` | 三种协议元数据（Chat / Responses / Anthropic） |
-| `src/core/discovery.py` | 模型发现（OpenAI / Anthropic）、归一化、最小探测请求 |
-| `src/core/enrich.py` | 模型能力补全、统一值检测（`detect_uniform`）、覆盖项校验与应用 |
-| `src/core/heuristics.py` | 对话模型判断、显示名美化 |
-| `src/core/modelport_config.py` | 内部配置 v2 的归一化、状态双向转换、读写 |
-| `src/core/planner.py` | 目标汇总、生成计划、预览差异、预检、应用、备份/恢复 |
-| `src/core/adapters/` | 7 个目标适配器、共享工具（`shared.py`）、注册表（`__init__.py`） |
-| `src/core/targets.py` | 目标元数据单一来源（协议兼容、密钥模式、允许文件名） |
-| `src/core/paths.py` | 各助手默认配置路径、环境变量覆盖、路径安全校验 |
-| `src/core/store.py` | `state.json` 读写与串行化变更 |
-| `src/core/vault.py` | `credentials.json` 密钥仓库（mode 0600） |
-| `src/core/diff.py` | LCS 行级差异（大文件退化为整体替换，避免内存爆炸） |
-| `src/core/yaml.py` | OMP 用的 YAML 子集解析/序列化（拒绝锚点/别名/标签） |
-| `src/core/yaml_edit.py` | DSH `cordis.patch.yml` 的局部块编辑，保留其他行 |
-| `src/core/capability_modes.py` / `reasoning_mode.py` | 导出期的能力/推理三态覆盖 |
-| `src/resources/modelport.schema.json` | 内部配置 JSON Schema（draft 2020-12） |
+| `modelport/__init__.py` | 包元数据（`APP_NAME`、`APP_VERSION`）与 `resource_path()` 资源定位 |
+| `modelport/__main__.py` | 模块入口：支持 `python -m modelport` |
+| `modelport/ui/main.py` | 桌面入口：DPI 感知、加载窗口、启动后端、进入 `MainApp` |
+| `modelport/ui/backend.py` | 加载进程内 Python 后端并实现 `ApiClient` 门面 |
+| `modelport/ui/app.py` | 主窗口：三页签 Notebook、侧栏、菜单、状态栏、全局状态与异步刷新 |
+| `modelport/ui/page_models.py` | 「1 模型选择」：提供商卡片、搜索/筛选/排序、Treeview 模型表、详情条 |
+| `modelport/ui/page_targets.py` | 「2 导出目标」：导出限制卡片、目标清单（启用/密钥写法/自定义路径） |
+| `modelport/ui/page_review.py` | 「3 预览与应用」：文件列表、差异/完整视图、复制/显示密钥/导出、应用栏 |
+| `modelport/ui/dialogs.py` | 内部配置、配置备份、密钥查看、提示与说明、关于、提供商编辑、模型能力 |
+| `modelport/ui/theme.py` | 调色板、DPI 缩放（`init_scale`/`px`）、ttk 样式、自绘复选框图标、Tooltip |
+| `modelport/ui/util.py` | token/时间/大小格式化、剪贴板 |
+| `modelport/api.py` | 应用 API 层：`create_core()` 加载状态与内部配置同步，`dispatch()` 路由 |
+| `modelport/core/util.py` | JS 兼容语义工具（JSON/YAML 输出、数字/字符串/换行、原子写、密钥打码等）与 `UserError` |
+| `modelport/core/protocols.py` | 三种协议元数据（Chat / Responses / Anthropic） |
+| `modelport/core/discovery.py` | 模型发现（OpenAI / Anthropic）、归一化、最小探测请求 |
+| `modelport/core/enrich.py` | 模型能力补全、统一值检测（`detect_uniform`）、覆盖项校验与应用 |
+| `modelport/core/heuristics.py` | 对话模型判断、显示名美化 |
+| `modelport/core/modelport_config.py` | 内部配置 v2 的归一化、状态双向转换、读写 |
+| `modelport/core/planner.py` | 目标汇总、生成计划、预览差异、预检、应用、备份/恢复 |
+| `modelport/core/adapters/` | 7 个目标适配器、共享工具（`shared.py`）、注册表（`__init__.py`） |
+| `modelport/core/targets.py` | 目标元数据单一来源（协议兼容、密钥模式、允许文件名） |
+| `modelport/core/paths.py` | 各助手默认配置路径、环境变量覆盖、路径安全校验 |
+| `modelport/core/store.py` | `state.json` 读写与串行化变更 |
+| `modelport/core/vault.py` | `credentials.json` 密钥仓库（mode 0600） |
+| `modelport/core/diff.py` | LCS 行级差异（大文件退化为整体替换，避免内存爆炸） |
+| `modelport/core/yaml.py` | OMP 用的 YAML 子集解析/序列化（拒绝锚点/别名/标签） |
+| `modelport/core/yaml_edit.py` | DSH `cordis.patch.yml` 的局部块编辑，保留其他行 |
+| `modelport/core/capability_modes.py` / `reasoning_mode.py` | 导出期的能力/推理三态覆盖 |
+| `modelport/resources/` | 包内资源：`icon.png` 应用图标、`modelport.schema.json` 内部配置 JSON Schema（draft 2020-12） |
 | `build.ps1` / `build.sh` | Windows / Linux x64 便携版打包脚本（PyInstaller） |
 | `start.cmd` / `start.ps1` / `start.sh` | 各平台启动器（保持行为一致） |
-| `test/` | Python `unittest`（unit + e2e）与测试支持（mock provider、UI fixture） |
+| `tests/` | Python `unittest`（unit + e2e）与测试支持（mock provider、UI fixture） |
 | `pyproject.toml` | 项目元数据（版本、Python 版本要求、包目录） |
 
 ## 4. 数据与存储
@@ -103,7 +105,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 | 文件 | 内容 |
 | --- | --- |
 | `modelport.json` | 唯一的可读内部配置（提供商、模型、覆盖项、选区、导出选项、限制） |
-| `modelport.schema.json` | 启动时从 `src/resources` 复制，供编辑器校验 |
+| `modelport.schema.json` | 启动时从 `modelport/resources` 复制，供编辑器校验 |
 | `state.json` | 运行时缓存：`connections`、`backups`、`preferences`、`settings`、`headerOwnership` |
 | `credentials.json` | API Key 映射（`{version, updatedAt, keys}`），POSIX 权限 0600 |
 | `backups/<时间戳>-<短id>/` | 写入前复制的目标文件（0600，最多保留 200 条记录） |
@@ -214,7 +216,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 
 ## 6. 适配器
 
-适配器统一接口（`src/core/adapters/__init__.py`）：
+适配器统一接口（`modelport/core/adapters/__init__.py`）：
 
 ```python
 adapter = {
@@ -245,22 +247,22 @@ adapter = {
 说明：
 
 - 所有目标只写用户级配置，不触碰框架默认模型、子代理等设置（VS Code 仅管理 `vendor: customendpoint` 分组）。
-- 目标元数据集中在 `src/core/targets.py`；前端通过 `/api/targets` 获取 `keyModes`、`keyModeLabels`、`compatibleProtocols`、文件检测结果（`path`、`displayPath`、`exists`、`installed`、`cliPath`）。
+- 目标元数据集中在 `modelport/core/targets.py`；前端通过 `/api/targets` 获取 `keyModes`、`keyModeLabels`、`compatibleProtocols`、文件检测结果（`path`、`displayPath`、`exists`、`installed`、`cliPath`）。
 - `sanitize_options` 会纠正目标不支持的密钥模式：不支持 `env` 时优先回退到 `none`，不会静默升级为明文。
 - 适配器使用的 `ctx.options.configPath` 已由 planner 校验并解析为绝对路径。
 
 ### 6.2 添加新适配器
 
-1. 在 `src/core/targets.py` 增加目标元数据（含 `allowedBasenames`、`keyModes`、`compatibleProtocols`、`defaults`、`hint`）。
-2. 在 `src/core/paths.py` 的 `config_paths()` 增加默认路径（支持环境变量覆盖）。
-3. 新建 `src/core/adapters/<id>.py`，实现 `detect` 与 `build`，复用 `shared.py` 的工具。
-4. 在 `src/core/adapters/__init__.py` 注册。
-5. 在 `src/resources/modelport.schema.json` 的 `agents.properties` 增加该目标（使内部配置校验完整）。
-6. 如涉及新协议或新格式解析器，补充 `test/unit` 或 `test/e2e` 用例；PyInstaller 通过 `--collect-submodules core --collect-submodules server` 自动收集新模块。
+1. 在 `modelport/core/targets.py` 增加目标元数据（含 `allowedBasenames`、`keyModes`、`compatibleProtocols`、`defaults`、`hint`）。
+2. 在 `modelport/core/paths.py` 的 `config_paths()` 增加默认路径（支持环境变量覆盖）。
+3. 新建 `modelport/core/adapters/<id>.py`，实现 `detect` 与 `build`，复用 `shared.py` 的工具。
+4. 在 `modelport/core/adapters/__init__.py` 注册。
+5. 在 `modelport/resources/modelport.schema.json` 的 `agents.properties` 增加该目标（使内部配置校验完整）。
+6. 如涉及新协议或新格式解析器，补充 `tests/unit` 或 `tests/e2e` 用例；PyInstaller 通过 `--collect-submodules modelport` 自动收集新模块。
 
 ## 7. 后端 API 路由
 
-由 `src/server/app.py` 的 `dispatch(method, pathname, body)` 处理：
+由 `modelport/api.py` 的 `dispatch(method, pathname, body)` 处理：
 
 | 方法与路径 | 说明 |
 | --- | --- |
@@ -341,7 +343,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 参数：`-Python`（构建用 Python 3.10+ 带 Tkinter）、`-Name`（输出目录/压缩包名，默认 `ModelPort-portable-win-x64`）、`-DistDir`（默认 `dist`）。
 
-流程：定位 Python 并校验 `tkinter` → 在 `.venv` 安装/复用 PyInstaller → PyInstaller `--windowed --name ModelPort` 打包 `src/frontend/modelport.py`（`--paths src/frontend --paths src`、`--add-data icon.png`、隐藏导入 `theme/backend/app/page_models/page_review/page_targets/dialogs/util`、`--collect-submodules core --collect-submodules server`）→ 组织包目录 `ModelPort.exe` + `_internal/` + `src/resources/modelport.schema.json` + `README.md/LICENSE` → 压缩 zip。
+流程：定位 Python 并校验 `tkinter` → 在 `.venv` 安装/复用 PyInstaller → PyInstaller `--windowed --name ModelPort` 打包 `modelport/__main__.py`（`--paths <项目根>`、`--add-data modelport/resources;modelport/resources`、`--collect-submodules modelport`）→ 组织包目录 `ModelPort.exe` + `_internal/`（含 `modelport` 包、UI、后端与资源）+ `README.md/LICENSE` → 压缩 zip。
 
 ### Linux x64（`build.sh`）
 
@@ -349,21 +351,21 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ./build.sh
 ```
 
-参数：`--python`、`--name`、`--dist-dir`。产物 `ModelPort` + `_internal/` + `src/resources/` + `README.md/LICENSE`，打包为 `.tar.gz`。仅支持 Linux x86_64；PyInstaller 依赖构建机 glibc。
+参数：`--python`、`--name`、`--dist-dir`。产物 `ModelPort` + `_internal/`（含 `modelport` 包与资源）+ `README.md/LICENSE`，打包为 `.tar.gz`。仅支持 Linux x86_64；PyInstaller 依赖构建机 glibc。
 
 ### 运行时查找规则
 
-`backend.app_root_dir()`：PyInstaller 运行时（`sys.frozen`）取可执行文件所在目录；源码运行时向上查找包含 `src/server/app.py` 的目录。`Backend.start()` 把 `src/` 加入 `sys.path` 并直接导入 `server.app.create_core()`；`src/server/app.py` 缺失会抛出带中文说明的 `RuntimeError`。schema 资源优先取 `<root>/src/resources`，冻结环境再回退到 `_MEIPASS` 资源目录。
+`Backend.start()` 直接导入 `modelport.api.create_core()`（同一进程内）；模块缺失会抛出带中文说明的 `RuntimeError`。`modelport.resource_path()` 在源码运行时读取 `modelport/resources/`，PyInstaller 运行时读取 `<_MEIPASS>/modelport/resources/`（打包时由 `--add-data` 放入）。
 
 两个平台不能交叉打包；首次构建需要联网安装 PyInstaller（或复用已有 `.venv`）。
 
 ## 12. 测试
 
-- 运行：`python -m unittest discover -s test -p "test_*.py" -v`（或分别运行 `python test/unit/test_util.py`、`python test/e2e/test_api.py`）。当前共 77 个用例（33 unit + 44 e2e），全部通过。
-- `test/unit/test_util.py`：纯函数测试——限制解析、URL 归一化、JSONC、diff、配置转换、DSH YAML 块编辑、YAML 解析/序列化、密钥打码、模型命名/过滤、覆盖模式、`merge_headers`、`config_paths`（OMP 与 VS Code 路径）。
-- `test/e2e/test_api.py`：通过 `create_core()` 与临时 `AMC_HOME`/`AMC_DATA_DIR` 走完整流程，覆盖发现/探测、各适配器输出、覆盖项、限制封顶、迁移/编辑、备份恢复、计划过期与陈旧检测、请求头管理、VS Code 适配器等。
-- `test/support/mock_provider.py`：本地 HTTP mock，提供 OpenAI `/v1/models`、`/v1/chat/completions`、`/v1/responses`、Anthropic `/anthropic/v1/models`、`/anthropic/v1/messages`，以及超多模型、异常时间戳、能力声明等分支（鉴权 Key 为 `test-key` / `anthropic-key`）。
-- `test/support/ui_fixture.py`：在 `.tmp/ui-fixture` 生成临时 home/data 与 mock 提供商，打印路径供手动启动桌面界面做视觉检查（通过 `AMC_HOME`/`AMC_DATA_DIR` 指向）。
+- 运行：`python -m unittest discover -s tests -p "test_*.py" -v`（或分别运行 `python tests/unit/test_util.py`、`python tests/e2e/test_api.py`）。当前共 77 个用例（33 unit + 44 e2e），全部通过。
+- `tests/unit/test_util.py`：纯函数测试——限制解析、URL 归一化、JSONC、diff、配置转换、DSH YAML 块编辑、YAML 解析/序列化、密钥打码、模型命名/过滤、覆盖模式、`merge_headers`、`config_paths`（OMP 与 VS Code 路径）。
+- `tests/e2e/test_api.py`：通过 `create_core()` 与临时 `AMC_HOME`/`AMC_DATA_DIR` 走完整流程，覆盖发现/探测、各适配器输出、覆盖项、限制封顶、迁移/编辑、备份恢复、计划过期与陈旧检测、请求头管理、VS Code 适配器等。
+- `tests/support/mock_provider.py`：本地 HTTP mock，提供 OpenAI `/v1/models`、`/v1/chat/completions`、`/v1/responses`、Anthropic `/anthropic/v1/models`、`/anthropic/v1/messages`，以及超多模型、异常时间戳、能力声明等分支（鉴权 Key 为 `test-key` / `anthropic-key`）。
+- `tests/support/ui_fixture.py`：在 `.tmp/ui-fixture` 生成临时 home/data 与 mock 提供商，打印路径供手动启动桌面界面做视觉检查（通过 `AMC_HOME`/`AMC_DATA_DIR` 指向）。
 - 运行环境：Python 3.10+（当前环境 3.14），仅标准库。
 
 ### 基准配置一致性验证
@@ -378,7 +380,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - 适配器输出的是纯文本；JSONC 写回通过对象序列化（注释丢失），OMP 通过 YAML 子集重新序列化（注释丢失），DSH 使用局部行编辑（保留注释）。
 - ZCode 对未知字段要求严格，适配器刻意不透传已有规则中的未知字段；若 ZCode 更新字段集合需同步 `zcode.py`。
 - VS Code 适配器仅管理 `vendor: "customendpoint"` 分组；路径计算依赖 `home` 与 `APPDATA` 的关系，在 `AMC_HOME` 指向非默认目录时需显式提供 `APPDATA` 或使用自定义配置路径。
-- Python 实现为逐字节复刻旧 Node 输出，`core/util.py` 内保留了 `js_json_dumps`、JS 数字/真值/舍入语义等兼容层；修改序列化逻辑时需同步更新单元测试与基准对比。
+- Python 实现为逐字节复刻旧 Node 输出，`modelport/core/util.py` 内保留了 `js_json_dumps`、JS 数字/真值/舍入语义等兼容层；修改序列化逻辑时需同步更新单元测试与基准对比。
 
 ## 14. 外部参考
 
