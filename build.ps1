@@ -6,8 +6,7 @@
 .DESCRIPTION
   ModelPort is a pure Python application with zero third-party runtime
   dependencies. The portable package contains:
-    - ModelPort.exe + _internal/  : Tkinter desktop UI and Python backend bundled by PyInstaller
-    - src\resources\              : JSON schema resource file
+    - ModelPort.exe + _internal/  : Tkinter UI, Python backend and bundled resources (PyInstaller)
     - README.md, LICENSE
   The target PC needs neither Python nor any other runtime.
 
@@ -93,52 +92,42 @@ try {
     $toolPython = Resolve-ToolPython $basePython
 
     # ---- 1. build the Tkinter desktop UI + Python backend ----------------
-    #     PyInstaller reads data files relative to the source, but imports the
-    #     flat frontend modules through --paths. The pure Python backend lives
-    #     under src\core and src\server and is collected as submodules.
+    #     Entry point is modelport/__main__.py; the whole modelport package
+    #     (core, server, ui) and its resources are collected into the bundle.
     $pyiDist = Join-Path $tmp "pyi-dist"
     $pyiWork = Join-Path $tmp "pyi-build"
     $pyiSpec = Join-Path $tmp "pyi-spec"
     New-Item -ItemType Directory -Force -Path $pyiDist, $pyiWork, $pyiSpec | Out-Null
 
     Write-Host "[build] Bundling desktop app with PyInstaller..." -ForegroundColor Cyan
-    $frontendDir = Join-Path $root "src\frontend"
-    $srcDir = Join-Path $root "src"
-    $iconPath = Join-Path $frontendDir "icon.png"
-    if (-not (Test-Path -LiteralPath $iconPath)) { throw "Missing required file: src\frontend\icon.png" }
+    $packageDir = Join-Path $root "modelport"
+    $entryScript = Join-Path $packageDir "__main__.py"
+    $resourcesDir = Join-Path $packageDir "resources"
+    if (-not (Test-Path -LiteralPath $entryScript)) { throw "Missing required file: modelport\__main__.py" }
+    if (-not (Test-Path -LiteralPath $resourcesDir)) { throw "Missing required directory: modelport\resources" }
 
     & $toolPython -m PyInstaller --noconfirm --clean --windowed --name ModelPort `
         --distpath $pyiDist --workpath $pyiWork --specpath $pyiSpec `
-        --paths $frontendDir --paths $srcDir `
-        --add-data "$iconPath;." `
-        --hidden-import theme --hidden-import backend --hidden-import app `
-        --hidden-import page_models --hidden-import page_review --hidden-import page_targets `
-        --hidden-import dialogs --hidden-import util `
-        --collect-submodules core --collect-submodules server `
-        (Join-Path $frontendDir "modelport.py")
+        --paths $root `
+        --add-data "$resourcesDir;modelport\resources" `
+        --collect-submodules modelport `
+        $entryScript
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed to build the desktop app." }
 
-    $frontendBuild = Join-Path $pyiDist "ModelPort"
-    $frontendExe = Join-Path $frontendBuild "ModelPort.exe"
-    if (-not (Test-Path -LiteralPath $frontendExe)) { throw "PyInstaller output is missing ModelPort.exe." }
+    $appBuild = Join-Path $pyiDist "ModelPort"
+    $appExe = Join-Path $appBuild "ModelPort.exe"
+    if (-not (Test-Path -LiteralPath $appExe)) { throw "PyInstaller output is missing ModelPort.exe." }
 
     # ---- 2. stage the app ------------------------------------------------
-    # Layout (ModelPort.exe locates src\resources next to itself):
+    # Layout:
     #   ModelPort.exe
-    #   _internal/          (PyInstaller Python + Tcl/Tk runtime + core/server modules)
-    #   src\resources\modelport.schema.json
+    #   _internal/          (PyInstaller Python + Tcl/Tk runtime + modelport package/resources)
     #   README.md, LICENSE
     $stage = Join-Path $tmp $Name
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-    Copy-Item -Path (Join-Path $frontendBuild "*") -Destination $stage -Recurse -Force
+    Copy-Item -Path (Join-Path $appBuild "*") -Destination $stage -Recurse -Force
 
-    $stageSrc = Join-Path $stage "src"
-    $stageResources = Join-Path $stageSrc "resources"
-    New-Item -ItemType Directory -Force -Path $stageResources | Out-Null
-    $resourcesDir = Join-Path $srcDir "resources"
-    if (-not (Test-Path -LiteralPath $resourcesDir)) { throw "Missing required directory: src\resources" }
-    Copy-Item -Path (Join-Path $resourcesDir "*") -Destination $stageResources -Recurse -Force
     foreach ($file in @("README.md", "LICENSE")) {
         $srcFile = Join-Path $root $file
         if (-not (Test-Path -LiteralPath $srcFile)) { throw "Missing required file: $file" }

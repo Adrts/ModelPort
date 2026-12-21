@@ -4,8 +4,7 @@
 #
 #  ModelPort is a pure Python application with zero third-party runtime
 #  dependencies. The portable package contains:
-#    - ModelPort + _internal/ : Tkinter desktop UI and Python backend bundled by PyInstaller
-#    - src/resources/         : JSON schema resource file
+#    - ModelPort + _internal/ : Tkinter UI, Python backend and resources (PyInstaller)
 #    - README.md, LICENSE
 #  The target PC needs neither Python nor any other runtime.
 #
@@ -119,36 +118,31 @@ pyi_work="$tmp/pyi-build"
 pyi_spec="$tmp/pyi-spec"
 mkdir -p "$pyi_dist" "$pyi_work" "$pyi_spec"
 
-[ -f "$ROOT/src/frontend/icon.png" ] || fail "Missing required file: src/frontend/icon.png"
-[ -d "$ROOT/src/resources" ] || fail "Missing required directory: src/resources"
+[ -f "$ROOT/modelport/__main__.py" ] || fail "Missing required file: modelport/__main__.py"
+[ -d "$ROOT/modelport/resources" ] || fail "Missing required directory: modelport/resources"
 
 "$TOOL_PYTHON" -m PyInstaller --noconfirm --clean --windowed --name ModelPort \
     --distpath "$pyi_dist" --workpath "$pyi_work" --specpath "$pyi_spec" \
-    --paths "$ROOT/src/frontend" --paths "$ROOT/src" \
-    --add-data "$ROOT/src/frontend/icon.png:." \
-    --hidden-import theme --hidden-import backend --hidden-import app \
-    --hidden-import page_models --hidden-import page_review --hidden-import page_targets \
-    --hidden-import dialogs --hidden-import util \
-    --collect-submodules core --collect-submodules server \
-    "$ROOT/src/frontend/modelport.py" \
+    --paths "$ROOT" \
+    --add-data "$ROOT/modelport/resources:modelport/resources" \
+    --collect-submodules modelport \
+    "$ROOT/modelport/__main__.py" \
     || fail "PyInstaller failed to build the desktop app."
 
-FRONTEND_BUILD="$pyi_dist/ModelPort"
-[ -x "$FRONTEND_BUILD/ModelPort" ] || fail "PyInstaller output is missing the ModelPort executable."
+APP_BUILD="$pyi_dist/ModelPort"
+[ -x "$APP_BUILD/ModelPort" ] || fail "PyInstaller output is missing the ModelPort executable."
 
 # ---- 2. stage the app ---------------------------------------------
-# Layout (ModelPort executable locates src/resources next to itself):
+# Layout:
 #   ModelPort
-#   _internal/       (PyInstaller Python + Tcl/Tk runtime + core/server modules)
-#   src/resources/modelport.schema.json
+#   _internal/       (PyInstaller Python + Tcl/Tk runtime + modelport package/resources)
 #   README.md, LICENSE
 stage="$tmp/$NAME"
-mkdir -p "$stage/src/resources"
+mkdir -p "$stage"
 
-cp -a "$FRONTEND_BUILD/." "$stage/"
+cp -a "$APP_BUILD/." "$stage/"
 chmod +x "$stage/ModelPort"
 
-cp -a "$ROOT/src/resources/." "$stage/src/resources/"
 for file in README.md LICENSE; do
     [ -f "$ROOT/$file" ] || fail "Missing required file: $file"
     cp "$ROOT/$file" "$stage/$file"

@@ -4,7 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from theme import (
+from .theme import (
     ACCENT_DARK,
     ACCENT_SOFT,
     BG,
@@ -27,7 +27,7 @@ from theme import (
     secondary_button,
     small_button,
 )
-from util import format_tokens, time_ago
+from .util import format_tokens, time_ago
 
 FILTER_VALUES = [
     ("全部", "all"),
@@ -656,6 +656,6 @@ class ModelsMixin:
         model = next((m for m in (conn.get("models") or []) if str(m.get("id")) == str(model_id)), None)
         if not model:
             return
-        from dialogs import ModelDialog
+        from .dialogs import ModelDialog
 
         ModelDialog(self, conn, model)

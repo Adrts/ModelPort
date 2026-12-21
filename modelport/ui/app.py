@@ -8,8 +8,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-import theme
-from theme import (
+from . import theme
+from .theme import (
     ACCENT,
     ACCENT_DARK,
     ACCENT_SOFT,
@@ -28,10 +28,10 @@ from theme import (
     mono,
     px,
 )
-from backend import ApiError, resource_path
-from page_models import ModelsMixin
-from page_review import ReviewMixin
-from page_targets import TargetsMixin
+from modelport import resource_path
+from .page_models import ModelsMixin
+from .page_review import ReviewMixin
+from .page_targets import TargetsMixin
 
 PROTOCOL_FALLBACK_LABELS = {
     "openai-chat": "OpenAI Chat Completions",
@@ -107,7 +107,6 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self._updating_targets = False
         self._updating_detail = False
         self._updating_providers = False
-        self._comm_ok = True
 
         self.ui_prefs_path = self._ui_prefs_path()
         self.ui_prefs = self._load_ui_prefs()
@@ -181,13 +180,8 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         status.pack(side="bottom", fill="x")
         status.pack_propagate(False)
         self.status_frame = status
-        self.status_dot = tk.Label(status, text="●", font=font(8), bg=CARD, fg=ACCENT)
-        self.status_dot.pack(side="left", padx=(px(12), px(4)))
-        self.app_mode_label = tk.Label(status, text="通信正常", font=font(8), bg=CARD, fg=MUTED)
-        self.app_mode_label.pack(side="left")
-        tk.Frame(status, bg=BORDER, width=1, height=px(14)).pack(side="left", padx=px(10))
-        self.status_text = tk.Label(status, text="正在连接本地服务…", font=font(8), bg=CARD, fg=MUTED, anchor="w")
-        self.status_text.pack(side="left", fill="x", expand=True)
+        self.status_text = tk.Label(status, text="就绪", font=font(8), bg=CARD, fg=MUTED, anchor="w")
+        self.status_text.pack(side="left", fill="x", expand=True, padx=(px(12), 0))
         self.sync_label = tk.Label(status, text="● 已同步", font=font(8), bg=CARD, fg=ACCENT)
         self.sync_label.pack(side="right", padx=(px(12), px(12)))
 
@@ -343,9 +337,8 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
             try:
                 result = work()
             except Exception as exc:  # noqa: BLE001
-                transport = isinstance(exc, ApiError) and exc.status is None
                 try:
-                    self.root.after(0, lambda e=exc, t=transport: self._async_error(e, t, on_err))
+                    self.root.after(0, lambda e=exc: self._async_error(e, on_err))
                 except tk.TclError:
                     pass
             else:
@@ -357,25 +350,10 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         threading.Thread(target=worker, daemon=True).start()
 
     def _async_ok(self, result, callback):
-        if not self._comm_ok:
-            self.set_comm_status(True)
         self._safe_call(callback, result)
 
-    def _async_error(self, exc, transport, callback):
-        if transport:
-            self.set_comm_status(False)
+    def _async_error(self, exc, callback):
         self._safe_call(callback or self._default_async_error, exc)
-
-    def set_comm_status(self, ok):
-        self._comm_ok = bool(ok)
-        try:
-            self.status_dot.configure(fg=ACCENT if ok else DANGER)
-            self.app_mode_label.configure(
-                text="通信正常" if ok else "通信异常",
-                fg=MUTED if ok else DANGER,
-            )
-        except tk.TclError:
-            pass
 
     def _safe_call(self, callback, arg):
         if self._closing:
@@ -917,7 +895,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
     # ------------------------------------------------------------------ provider actions
     def action_new_connection(self):
-        from dialogs import ProviderDialog
+        from .dialogs import ProviderDialog
 
         ProviderDialog(self)
 
@@ -929,7 +907,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         if not conn:
             self.flash_status("先选择一个提供商。", True)
             return
-        from dialogs import ProviderDialog
+        from .dialogs import ProviderDialog
 
         ProviderDialog(self, conn)
 
@@ -1054,22 +1032,22 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self.refresh_state_async(render=False, on_done=done)
 
     def open_config_dialog(self):
-        from dialogs import ConfigDialog
+        from .dialogs import ConfigDialog
 
         ConfigDialog(self)
 
     def open_backups_dialog(self):
-        from dialogs import BackupsDialog
+        from .dialogs import BackupsDialog
 
         BackupsDialog(self)
 
     def open_reveal_dialog(self, title, subtitle, content):
-        from dialogs import RevealDialog
+        from .dialogs import RevealDialog
 
         RevealDialog(self, title, subtitle, content)
 
     def open_about_dialog(self):
-        from dialogs import AboutDialog
+        from .dialogs import AboutDialog
 
         AboutDialog(self, self.app_info)
 

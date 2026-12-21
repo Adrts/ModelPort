@@ -1,40 +1,14 @@
-"""In-process Python backend for the Tkinter desktop frontend.
+"""In-process Python backend facade for the Tkinter desktop frontend.
 
-The core logic lives in src/core and src/server. The frontend calls
+The core logic lives in modelport.core and modelport.api. The frontend calls
 `create_core()` directly in the same process and keeps the same
 get/post/put/patch/delete API surface the UI already uses. No child process,
-TCP port, or Node.js runtime is involved.
+TCP port, or IPC layer is involved.
 """
 from __future__ import annotations
 
-import os
-import sys
 import threading
 import traceback
-from pathlib import Path
-
-
-def is_frozen() -> bool:
-    """True when running from a PyInstaller-style bundled executable."""
-    return bool(getattr(sys, "frozen", False))
-
-
-def app_root_dir() -> Path:
-    """Directory holding src/ (and resources) for source or packaged runs."""
-    if is_frozen():
-        return Path(sys.executable).resolve().parent
-    here = Path(__file__).resolve().parent
-    for candidate in (here.parent.parent, here.parent, here):
-        if (candidate / "src" / "server" / "app.py").is_file():
-            return candidate
-    return here.parent.parent
-
-
-def resource_path(filename: str) -> Path:
-    """Locate a data file bundled with the frontend (e.g. icon.png)."""
-    if is_frozen() and hasattr(sys, "_MEIPASS"):
-        return Path(getattr(sys, "_MEIPASS")) / filename
-    return Path(__file__).resolve().parent / filename
 
 
 class ApiError(Exception):
@@ -95,21 +69,11 @@ class Backend:
         self.info = info
         self._closed = False
 
-    @staticmethod
-    def _root_dir() -> Path:
-        return app_root_dir()
-
     @classmethod
-    def start(cls, root: Path | None = None) -> "Backend":
-        root = root or cls._root_dir()
-        src_dir = root / "src"
-        if not is_frozen() and not (src_dir / "server" / "app.py").is_file():
-            raise RuntimeError("安装不完整：找不到 src/server/app.py。")
-        if src_dir.is_dir() and str(src_dir) not in sys.path:
-            sys.path.insert(0, str(src_dir))
+    def start(cls) -> "Backend":
         try:
-            from core.util import UserError
-            from server.app import create_core
+            from modelport.core.util import UserError
+            from modelport.api import create_core
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(f"无法加载 Python 本地服务：{exc}") from None
         try:
@@ -117,12 +81,7 @@ class Backend:
         except Exception as exc:  # noqa: BLE001
             detail = traceback.format_exc().strip()
             raise RuntimeError(f"本地服务启动失败。\n\n{exc}\n\n{detail}") from None
-        info = {
-            "type": "ready",
-            "protocol": 1,
-            "transport": "in-process",
-            "pid": os.getpid(),
-        }
+        info = {"type": "ready", "protocol": 1, "transport": "in-process"}
         api = ApiClient(core, UserError)
         return cls(core, api, info)
 

@@ -8,15 +8,10 @@ import queue
 import sys
 import threading
 import tkinter as tk
-from pathlib import Path
 from tkinter import messagebox, ttk
 
-HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
-
-import theme  # noqa: E402
-from backend import Backend  # noqa: E402
+from . import theme
+from .backend import Backend
 
 
 def enable_dpi_awareness():
@@ -111,7 +106,7 @@ def main():
         loading.destroy()
         root.protocol("WM_DELETE_WINDOW", root.destroy)
         try:
-            from app import MainApp
+            from .app import MainApp
 
             MainApp(root, payload)
         except Exception as exc:  # noqa: BLE001

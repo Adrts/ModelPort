@@ -15,16 +15,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src"
-SUPPORT = Path(__file__).resolve().parents[1] / "support"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-if str(SUPPORT) not in sys.path:
-    sys.path.insert(1, str(SUPPORT))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from core.util import UserError
-from core.yaml import parse_yaml
-from mock_provider import start_mock_provider
+from modelport.core.util import UserError
+from modelport.core.yaml import parse_yaml
+from tests.support.mock_provider import start_mock_provider
 
 
 def find_item(items, key, value):
@@ -101,7 +97,7 @@ class ApiTests(unittest.TestCase):
         ):
             os.environ.pop(key, None)
 
-        from server.app import create_core
+        from modelport.api import create_core
 
         cls.app = create_core()
         cls.openai_connection = None

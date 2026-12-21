@@ -56,6 +56,6 @@ if [ -z "$python_exe" ]; then
         "            Install Python 3.10 or newer and try start.sh again."
 fi
 
-nohup "$python_exe" "$DIR/src/frontend/modelport.py" >/dev/null 2>&1 </dev/null &
+nohup "$python_exe" -m modelport >/dev/null 2>&1 </dev/null &
 disown 2>/dev/null || true
 exit 0
