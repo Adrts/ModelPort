@@ -1,4 +1,4 @@
-"""Visual theme, DPI scaling and small Tkinter widget helpers."""
+"""Visual theme, DPI scaling and native ttk style helpers."""
 from __future__ import annotations
 
 import os
@@ -14,14 +14,16 @@ SIDEBAR_HOVER = "#F2F6FB"
 SIDEBAR_BORDER = "#D8DEE7"
 SIDEBAR_TEXT = "#1F2937"
 SIDEBAR_MUTED = "#5B6675"
-BORDER = "#D8DEE7"
+BORDER = "#D5DCE6"
 BORDER_STRONG = "#BFC9D6"
 TEXT = "#1F2937"
 MUTED = "#5B6675"
-FAINT = "#8792A2"
+FAINT = "#7C8798"
 ACCENT = "#3D6FB4"
 ACCENT_DARK = "#2F5A94"
 ACCENT_SOFT = "#EAF2FB"
+SUCCESS = "#1E7B4D"
+SUCCESS_SOFT = "#E8F5EE"
 DANGER = "#C0392B"
 DANGER_SOFT = "#FBECEB"
 WARNING = "#A96C08"
@@ -30,8 +32,17 @@ BLUE = "#2A66B0"
 BLUE_SOFT = "#E8F1FC"
 PURPLE = "#684AA8"
 PURPLE_SOFT = "#F1ECFB"
-CODE_BG = "#111821"
-CODE_TEXT = "#D5E0EC"
+# Light, native-looking code/diff surface
+CODE_BG = "#FFFFFF"
+CODE_TEXT = "#1F2937"
+CHECK_BLUE = "#005FB8"
+CHECK_BORDER = "#8A8A8A"
+DIFF_ADD_BG = "#E3F4E8"
+DIFF_ADD_FG = "#14532D"
+DIFF_DEL_BG = "#FCE8E6"
+DIFF_DEL_FG = "#8B1E1E"
+DIFF_HUNK_BG = "#E8F1FB"
+DIFF_HUNK_FG = "#1F4E8C"
 
 UI_FONT = "Microsoft YaHei UI"
 MONO_FONT = "Consolas"
@@ -76,13 +87,13 @@ def font(size=10, bold=False):
     return (UI_FONT, int(round(size)), "bold" if bold else "normal")
 
 
-def mono(size=10, bold=False):
+def mono(size=9, bold=False):
     return (MONO_FONT, int(round(size)), "bold" if bold else "normal")
 
 
 def configure_styles(root: tk.Misc):
+    """Prefer the native OS ttk theme so standard controls render natively."""
     style = ttk.Style(root)
-    # 使用系统原生主题（Windows: vista），减少软件绘制开销并贴近原生控件样式。
     try:
         available = style.theme_names()
         system = str(root.tk.call("tk", "windowingsystem"))
@@ -92,216 +103,139 @@ def configure_styles(root: tk.Misc):
                 break
     except tk.TclError:
         pass
+
     root.option_add("*Font", font(10))
+    root.option_add("*TCombobox*Listbox.font", font(10))
+
     style.configure(".", font=font(10), background=BG, foreground=TEXT)
+
+    # ---------- frames
     style.configure("TFrame", background=BG)
     style.configure("Card.TFrame", background=CARD)
     style.configure("Sidebar.TFrame", background=SIDEBAR)
+    style.configure("WarnBanner.TFrame", background=WARNING_SOFT)
+    style.configure("InfoBanner.TFrame", background=ACCENT_SOFT)
+    style.configure("DangerBanner.TFrame", background=DANGER_SOFT)
 
-    style.configure(
-        "Primary.TButton",
-        background=ACCENT,
-        foreground="#FFFFFF",
-        borderwidth=0,
-        focusthickness=0,
-        padding=(px(14), px(7)),
-        font=font(10, True),
-        relief="flat",
-    )
-    style.map(
-        "Primary.TButton",
-        background=[("active", ACCENT_DARK), ("pressed", ACCENT_DARK), ("disabled", "#B7D8CE")],
-        foreground=[("disabled", "#FFFFFF")],
-    )
-    style.configure(
-        "Secondary.TButton",
-        background=CARD,
-        foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
-        borderwidth=1,
-        focusthickness=0,
-        padding=(px(11), px(6)),
-        font=font(10),
-    )
-    style.map(
-        "Secondary.TButton",
-        background=[("active", "#F1F5F8"), ("pressed", "#E6ECF2"), ("disabled", "#F5F7FA")],
-        foreground=[("disabled", FAINT)],
-    )
-    style.configure(
-        "Small.TButton",
-        background=CARD,
-        foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
-        borderwidth=1,
-        focusthickness=0,
-        padding=(px(8), px(4)),
-        font=font(9),
-    )
-    style.map(
-        "Small.TButton",
-        background=[("active", "#F1F5F8"), ("pressed", "#E6ECF2"), ("disabled", "#F5F7FA")],
-        foreground=[("disabled", FAINT)],
-    )
-    style.configure(
-        "Danger.TButton",
-        background=CARD,
-        foreground=DANGER,
-        bordercolor="#E7BDBD",
-        lightcolor="#E7BDBD",
-        darkcolor="#E7BDBD",
-        borderwidth=1,
-        focusthickness=0,
-        padding=(px(9), px(5)),
-        font=font(9),
-    )
-    style.map("Danger.TButton", background=[("active", DANGER_SOFT), ("pressed", DANGER_SOFT)])
-    style.configure(
-        "Link.TButton",
-        background=CARD,
-        foreground=ACCENT_DARK,
-        borderwidth=0,
-        bordercolor=CARD,
-        lightcolor=CARD,
-        darkcolor=CARD,
-        focusthickness=0,
-        padding=(px(6), px(4)),
-        font=font(9, True),
-    )
-    style.map("Link.TButton", background=[("active", "#EFF5F8"), ("pressed", "#E5EEF3")])
+    # ---------- labels
+    style.configure("TLabel", background=BG, foreground=TEXT, font=font(10))
+    style.configure("Title.TLabel", background=BG, foreground=TEXT, font=font(15, True))
+    style.configure("Heading.TLabel", background=BG, foreground=TEXT, font=font(11, True))
+    style.configure("Section.TLabel", background=BG, foreground=TEXT, font=font(10, True))
+    style.configure("Subtitle.TLabel", background=BG, foreground=MUTED, font=font(9))
+    style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=font(9))
+    style.configure("Faint.TLabel", background=BG, foreground=FAINT, font=font(8))
+    style.configure("Accent.TLabel", background=BG, foreground=ACCENT_DARK, font=font(9, True))
+    style.configure("Success.TLabel", background=BG, foreground=SUCCESS, font=font(9, True))
+    style.configure("Danger.TLabel", background=BG, foreground=DANGER, font=font(9))
+    style.configure("Warn.TLabel", background=BG, foreground=WARNING, font=font(9))
 
+    style.configure("Card.TLabel", background=CARD, foreground=TEXT, font=font(10))
+    style.configure("CardTitle.TLabel", background=CARD, foreground=TEXT, font=font(14, True))
+    style.configure("CardHeading.TLabel", background=CARD, foreground=TEXT, font=font(11, True))
+    style.configure("CardSection.TLabel", background=CARD, foreground=TEXT, font=font(10, True))
+    style.configure("CardSubtitle.TLabel", background=CARD, foreground=MUTED, font=font(9))
+    style.configure("CardMuted.TLabel", background=CARD, foreground=MUTED, font=font(9))
+    style.configure("CardFaint.TLabel", background=CARD, foreground=FAINT, font=font(8))
+    style.configure("CardAccent.TLabel", background=CARD, foreground=ACCENT_DARK, font=font(9, True))
+    style.configure("CardSuccess.TLabel", background=CARD, foreground=SUCCESS, font=font(9, True))
+    style.configure("CardDanger.TLabel", background=CARD, foreground=DANGER, font=font(9))
+    style.configure("CardWarn.TLabel", background=CARD, foreground=WARNING, font=font(9))
+
+    style.configure("Sidebar.TLabel", background=SIDEBAR, foreground=TEXT, font=font(10))
+    style.configure("SidebarTitle.TLabel", background=SIDEBAR, foreground=TEXT, font=font(14, True))
+    style.configure("SidebarMuted.TLabel", background=SIDEBAR, foreground=SIDEBAR_MUTED, font=font(9))
+    style.configure("SidebarFaint.TLabel", background=SIDEBAR, foreground=FAINT, font=font(8))
+    style.configure("SidebarSection.TLabel", background=SIDEBAR, foreground=SIDEBAR_MUTED, font=font(9, True))
+
+    style.configure("WarnBanner.TLabel", background=WARNING_SOFT, foreground=WARNING, font=font(9))
+    style.configure("InfoBanner.TLabel", background=ACCENT_SOFT, foreground=TEXT, font=font(9))
+    style.configure("InfoBannerAccent.TLabel", background=ACCENT_SOFT, foreground=ACCENT_DARK, font=font(9, True))
+    style.configure("DangerBanner.TLabel", background=DANGER_SOFT, foreground=DANGER, font=font(9))
+
+    # ---------- classic Tk surfaces used via tk.Label/tk.Frame
     style.configure(
-        "TEntry",
-        fieldbackground="#FFFFFF",
-        foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
-        padding=(px(7), px(5)),
-        insertcolor=TEXT,
-        font=font(10),
+        "TLabelframe", background=BG, relief="solid", borderwidth=1,
+        bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER,
+    )
+    style.configure(
+        "TLabelframe.Label", background=BG, foreground=TEXT, font=font(10, True),
+    )
+    style.configure(
+        "Card.TLabelframe", background=CARD, relief="solid", borderwidth=1,
+        bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER,
+    )
+    style.configure("Card.TLabelframe.Label", background=CARD, foreground=TEXT, font=font(10, True))
+
+    # ---------- buttons (vista theme draws native chrome; bold highlights primary)
+    style.configure("TButton", font=font(10), padding=(px(12), px(5)))
+    style.configure("Primary.TButton", font=font(10, True), padding=(px(14), px(6)))
+    style.configure("Small.TButton", font=font(9), padding=(px(8), px(3)))
+    style.configure("Danger.TButton", font=font(9), padding=(px(10), px(4)), foreground=DANGER)
+
+    # ---------- inputs
+    style.configure(
+        "TEntry", fieldbackground="#FFFFFF", foreground=TEXT, insertcolor=TEXT,
+        padding=(px(6), px(4)), font=font(10),
     )
     style.map(
         "TEntry",
-        bordercolor=[("focus", ACCENT), ("disabled", BORDER)],
-        lightcolor=[("focus", ACCENT)],
-        darkcolor=[("focus", ACCENT)],
         fieldbackground=[("disabled", "#F4F6F8")],
         foreground=[("disabled", FAINT)],
     )
     style.configure(
-        "Search.TEntry",
-        fieldbackground=CARD,
-        background=CARD,
-        foreground=TEXT,
-        bordercolor=CARD,
-        lightcolor=CARD,
-        darkcolor=CARD,
-        borderwidth=0,
-        focusthickness=0,
-        padding=(px(4), px(4)),
-        insertcolor=TEXT,
-        font=font(10),
-    )
-    style.map(
-        "Search.TEntry",
-        bordercolor=[("focus", CARD)],
-        lightcolor=[("focus", CARD)],
-        darkcolor=[("focus", CARD)],
-    )
-    style.configure(
-        "TCombobox",
-        fieldbackground="#FFFFFF",
-        background="#FFFFFF",
-        foreground=TEXT,
-        arrowcolor=MUTED,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
-        padding=(px(7), px(4)),
-        font=font(10),
+        "TCombobox", fieldbackground="#FFFFFF", foreground=TEXT,
+        padding=(px(6), px(3)), font=font(10), arrowsize=px(13),
     )
     style.map(
         "TCombobox",
         fieldbackground=[("readonly", "#FFFFFF"), ("disabled", "#F4F6F8")],
         selectbackground=[("readonly", "#FFFFFF")],
         selectforeground=[("readonly", TEXT)],
-        blockcursor="arrow",
-        bordercolor=[("focus", ACCENT)],
-        lightcolor=[("focus", ACCENT)],
-        darkcolor=[("focus", ACCENT)],
         foreground=[("disabled", FAINT)],
     )
-    style.configure("TCheckbutton", background=BG, foreground=TEXT, font=font(9), padding=px(1))
+    style.configure("TCheckbutton", background=BG, foreground=TEXT, font=font(9))
     style.map("TCheckbutton", background=[("active", BG)], foreground=[("disabled", FAINT)])
-    style.configure("Card.TCheckbutton", background=CARD, foreground=MUTED, font=font(9), padding=px(1))
+    style.configure("Card.TCheckbutton", background=CARD, foreground=TEXT, font=font(9))
     style.map("Card.TCheckbutton", background=[("active", CARD)], foreground=[("disabled", FAINT)])
-    style.configure(
-        "TRadiobutton",
-        background=CARD,
-        foreground=TEXT,
-        font=font(9),
-    )
-    style.map("TRadiobutton", background=[("active", CARD)])
+    style.configure("Sidebar.TCheckbutton", background=SIDEBAR, foreground=TEXT, font=font(9))
+    style.map("Sidebar.TCheckbutton", background=[("active", SIDEBAR)])
+    style.configure("TRadiobutton", background=BG, foreground=TEXT, font=font(9))
+    style.map("TRadiobutton", background=[("active", BG)])
+    style.configure("Card.TRadiobutton", background=CARD, foreground=TEXT, font=font(9))
+    style.map("Card.TRadiobutton", background=[("active", CARD)])
 
+    # ---------- data views
     style.configure(
-        "Treeview",
-        background="#FFFFFF",
-        fieldbackground="#FFFFFF",
-        foreground=TEXT,
-        rowheight=px(31),
-        font=font(9),
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
-        borderwidth=0,
+        "Treeview", background="#FFFFFF", fieldbackground="#FFFFFF", foreground=TEXT,
+        rowheight=px(28), font=font(9),
     )
+    style.configure("Treeview.Heading", font=font(9, True), padding=(px(8), px(5)))
+    style.map("Treeview", background=[("selected", "#CCE4F7")], foreground=[("selected", TEXT)])
     style.configure(
-        "Treeview.Heading",
-        background="#F7F9FB",
-        foreground=MUTED,
-        font=font(9, True),
-        relief="flat",
-        padding=(px(6), px(7)),
-        bordercolor=BORDER,
-    )
-    style.map("Treeview", background=[("selected", "#CFE0F7")], foreground=[("selected", TEXT)])
-    style.map("Treeview.Heading", background=[("active", "#EEF2F6")])
-    style.configure(
-        "Sidebar.Treeview",
-        background=CARD,
-        fieldbackground=CARD,
-        foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
-        borderwidth=0,
-        rowheight=px(38),
-        font=font(9),
+        "Sidebar.Treeview", background=SIDEBAR, fieldbackground=SIDEBAR, foreground=TEXT,
+        rowheight=px(36), font=font(10),
     )
     style.map(
         "Sidebar.Treeview",
         background=[("selected", ACCENT_SOFT)],
         foreground=[("selected", TEXT)],
     )
+    style.configure(
+        "Palette.Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT,
+        rowheight=px(30), font=font(10), borderwidth=0,
+    )
+    style.map("Palette.Treeview", background=[("selected", ACCENT_SOFT)], foreground=[("selected", TEXT)])
 
-    style.configure("Horizontal.TProgressbar", troughcolor="#243444", background=ACCENT, borderwidth=0, thickness=px(6))
-    style.configure("Vertical.TScrollbar", background="#DCE3EA", troughcolor="#F6F8FA", borderwidth=0, arrowsize=px(12))
-    style.configure("Horizontal.TScrollbar", background="#DCE3EA", troughcolor="#F6F8FA", borderwidth=0, arrowsize=px(12))
+    # ---------- tabs & paned
+    style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(px(6), px(4), px(6), 0))
+    style.configure("TNotebook.Tab", font=font(10), padding=(px(16), px(7)))
     style.configure("TSeparator", background=BORDER)
     return style
 
 
-def label(parent, text="", size=10, color=TEXT, bold=False, bg=BG, **kwargs):
-    return tk.Label(parent, text=text, font=font(size, bold), fg=color, bg=bg, anchor="w", justify="left", **kwargs)
-
-
-def mono_label(parent, text="", size=9, color=MUTED, bold=False, bg=BG, **kwargs):
-    return tk.Label(parent, text=text, font=mono(size, bold), fg=color, bg=bg, anchor="w", **kwargs)
+def label(parent, text="", style="TLabel", **kwargs):
+    return ttk.Label(parent, text=text, style=style, **kwargs)
 
 
 def card(parent, bg=CARD, padx=0, pady=0, **kwargs):
@@ -319,29 +253,12 @@ def card(parent, bg=CARD, padx=0, pady=0, **kwargs):
 
 
 def primary_button(parent, text, command, **kwargs):
-    button = tk.Button(
-        parent,
-        text=text,
-        command=command,
-        font=font(10, True),
-        bg=ACCENT,
-        fg="#FFFFFF",
-        activebackground=ACCENT_DARK,
-        activeforeground="#FFFFFF",
-        disabledforeground="#D6E2F3",
-        relief="flat",
-        bd=0,
-        highlightthickness=0,
-        cursor="hand2",
-        padx=px(12),
-        pady=px(5),
-        **kwargs,
-    )
-    return button
+    kwargs.setdefault("default", "active")
+    return ttk.Button(parent, text=text, command=command, style="Primary.TButton", **kwargs)
 
 
 def secondary_button(parent, text, command, **kwargs):
-    return ttk.Button(parent, text=text, command=command, style="Secondary.TButton", **kwargs)
+    return ttk.Button(parent, text=text, command=command, style="TButton", **kwargs)
 
 
 def small_button(parent, text, command, **kwargs):
@@ -352,30 +269,127 @@ def danger_button(parent, text, command, **kwargs):
     return ttk.Button(parent, text=text, command=command, style="Danger.TButton", **kwargs)
 
 
-def link_button(parent, text, command, **kwargs):
-    return ttk.Button(parent, text=text, command=command, style="Link.TButton", **kwargs)
-
-
 def entry(parent, textvariable=None, width=24, **kwargs):
     return ttk.Entry(parent, textvariable=textvariable, width=width, **kwargs)
 
 
 def combo(parent, textvariable, values, width=18, **kwargs):
-    return ttk.Combobox(
+    kwargs.setdefault("exportselection", False)
+    widget = ttk.Combobox(
         parent, textvariable=textvariable, values=list(values), state="readonly", width=width, **kwargs
     )
 
+    def _drop_highlight():
+        try:
+            widget.selection_clear()
+        except tk.TclError:
+            pass
+        try:
+            if widget.focus_get() is not widget:
+                return
+            nxt = widget.tk_focusNext()
+            for _ in range(16):
+                if nxt is None or nxt is widget:
+                    break
+                if not isinstance(nxt, ttk.Combobox):
+                    nxt.focus_set()
+                    return
+                nxt = nxt.tk_focusNext()
+        except (tk.TclError, KeyError):
+            pass
 
-def badge(parent, text="", bg=ACCENT_SOFT, fg=ACCENT_DARK, size=8, bold=True, padx=7, pady=2):
-    return tk.Label(
-        parent,
-        text=text,
-        font=font(size, bold),
-        fg=fg,
-        bg=bg,
-        padx=px(padx),
-        pady=px(pady),
-    )
+    def _after_select(_event=None):
+        _drop_highlight()
+        try:
+            widget.after_idle(_drop_highlight)
+            widget.after(30, _drop_highlight)
+        except tk.TclError:
+            pass
+
+    widget.bind("<<ComboboxSelected>>", _after_select, add="+")
+    return widget
+
+
+def make_check_icons():
+    """Create checked/unchecked indicator images matching the native blue checkbox."""
+    size = max(12, px(16))
+    off = tk.PhotoImage(width=size, height=size)
+    on = tk.PhotoImage(width=size, height=size)
+    margin = max(1.0, size * 0.09)
+    radius = max(2.0, size * 0.20)
+    border = max(1.1, size * 0.075)
+    mark_half = max(1.05, size * 0.07)
+    x0 = y0 = margin
+    x1 = y1 = size - margin
+    cx = cy = size / 2.0
+    hx = hy = (size - 2 * margin) / 2.0
+
+    def sd_round(sx, sy, hxx, hyy, rad):
+        qx = abs(sx) - (hxx - rad)
+        qy = abs(sy) - (hyy - rad)
+        ox = max(qx, 0.0)
+        oy = max(qy, 0.0)
+        return (ox * ox + oy * oy) ** 0.5 + min(max(qx, qy), 0.0) - rad
+
+    pad = (x1 - x0) * 0.08
+
+    def point(u, v):
+        return (x0 + pad + u * (x1 - x0 - 2 * pad), y0 + pad + v * (y1 - y0 - 2 * pad))
+
+    p1, p2, p3 = point(0.04, 0.52), point(0.38, 0.82), point(0.96, 0.18)
+
+    def seg_dist(sx, sy, a, b):
+        ax, ay = a
+        bx, by = b
+        vx, vy = bx - ax, by - ay
+        wx, wy = sx - ax, sy - ay
+        denom = vx * vx + vy * vy
+        t = 0.0 if not denom else max(0.0, min(1.0, (wx * vx + wy * vy) / denom))
+        dx = sx - (ax + t * vx)
+        dy = sy - (ay + t * vy)
+        return (dx * dx + dy * dy) ** 0.5
+
+    def mark_dist(sx, sy):
+        return min(seg_dist(sx, sy, p1, p2), seg_dist(sx, sy, p2, p3))
+
+    samples = 4
+    offsets = [(i + 0.5) / samples - 0.5 for i in range(samples)]
+    total = samples * samples
+    for iy in range(size):
+        for ix in range(size):
+            box_cov = inner_cov = mark_cov = 0
+            for oy in offsets:
+                for ox in offsets:
+                    sx = ix + 0.5 + ox
+                    sy = iy + 0.5 + oy
+                    d = sd_round(sx - cx, sy - cy, hx, hy, radius)
+                    if d <= 0:
+                        box_cov += 1
+                        if d <= -border:
+                            inner_cov += 1
+                        if mark_dist(sx, sy) <= mark_half:
+                            mark_cov += 1
+            if box_cov * 2 >= total:
+                if mark_cov * 100 >= total * 45:
+                    on.put("#FFFFFF", (ix, iy))
+                else:
+                    on.put(CHECK_BLUE, (ix, iy))
+            else:
+                try:
+                    on.transparency_set(ix, iy, True)
+                except tk.TclError:
+                    pass
+            if box_cov * 2 >= total:
+                if inner_cov * 100 >= total * 55:
+                    off.put("#FFFFFF", (ix, iy))
+                else:
+                    off.put(CHECK_BORDER, (ix, iy))
+            else:
+                try:
+                    off.transparency_set(ix, iy, True)
+                except tk.TclError:
+                    pass
+    return off, on
 
 
 def separator(parent, bg=BORDER):
@@ -414,40 +428,3 @@ class Tooltip:
         if self.tip:
             self.tip.destroy()
             self.tip = None
-
-
-class ScrollableFrame(tk.Frame):
-    """A vertically scrollable container that keeps its inner frame full width."""
-
-    def __init__(self, parent, bg=BG, **kwargs):
-        super().__init__(parent, bg=bg, **kwargs)
-        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
-        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=self.vbar.set)
-        self.vbar.pack(side="right", fill="y")
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.inner = tk.Frame(self.canvas, bg=bg)
-        self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", self._on_inner_configure)
-        self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.canvas.bind("<Enter>", self._bind_wheel)
-        self.canvas.bind("<Leave>", self._unbind_wheel)
-
-    def _on_inner_configure(self, _event=None):
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
-    def _on_canvas_configure(self, event):
-        self.canvas.itemconfigure(self.window, width=event.width)
-
-    def _bind_wheel(self, _event=None):
-        self.canvas.bind_all("<MouseWheel>", self._on_wheel)
-
-    def _unbind_wheel(self, _event=None):
-        self.canvas.unbind_all("<MouseWheel>")
-
-    def _on_wheel(self, event):
-        if self.canvas.winfo_exists():
-            try:
-                self.canvas.yview_scroll(int(-event.delta / 120), "units")
-            except tk.TclError:
-                pass

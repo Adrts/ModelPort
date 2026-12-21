@@ -32,7 +32,6 @@ export function protocolLabel(protocol) {
 }
 
 // ZCode 把这两个前缀留给内置模板与登录账号，自定义提供商不能占用。
-// 适配器 build 与导入扫描共用一份，避免两处正则漂移。
 export const ZCODE_RESERVED_PROVIDER_ID = /^(builtin:|account:)/;
 
 export function envVarName(entry) {

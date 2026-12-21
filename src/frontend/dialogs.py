@@ -1,50 +1,37 @@
-"""Native Tk dialogs: internal config, import scan, backups, secret reveal, shortcuts."""
+"""Native Tk dialogs: internal config, import scan, backups, secret reveal, shortcuts, provider & model editors."""
 from __future__ import annotations
 
 import json
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+import theme
 from theme import (
     ACCENT,
     ACCENT_DARK,
-    ACCENT_SOFT,
     BG,
-    BLUE,
-    BLUE_SOFT,
     BORDER,
     CARD,
     CODE_BG,
     CODE_TEXT,
     DANGER,
-    DANGER_SOFT,
     FAINT,
     MUTED,
-    PURPLE,
-    PURPLE_SOFT,
     TEXT,
     WARNING,
     WARNING_SOFT,
-    badge,
+    Tooltip,
     card,
     combo,
-    configure_styles,
     danger_button,
-    font,
-    label,
-    link_button,
-    mono,
-    mono_label,
-    primary_button,
-    px,
-    ScrollableFrame,
-    secondary_button,
-    separator,
-    small_button,
     entry,
+    font,
+    mono,
+    px,
+    primary_button,
+    secondary_button,
 )
-from util import basename, copy_to_clipboard, format_size, format_time, format_tokens
-
+from util import copy_to_clipboard, format_size, format_time, format_tokens
 
 class BaseDialog:
     def __init__(self, app, title: str, width: int, height: int, resizable=True):
@@ -55,29 +42,46 @@ class BaseDialog:
         self.top.transient(app.root)
         self.top.protocol("WM_DELETE_WINDOW", self.close)
         self.top.bind("<Escape>", lambda _e: self.close())
-        width = px(width)
-        height = px(height)
-        width = min(width, max(px(420), root_w - px(80))) if (root_w := app.root.winfo_width()) > 1 else width
-        height = min(height, max(px(320), root_h - px(80))) if (root_h := app.root.winfo_height()) > 1 else height
-        self.anchor_x = app.root.winfo_rootx()
-        self.anchor_y = app.root.winfo_rooty()
-        self.anchor_w = app.root.winfo_width()
-        self.anchor_h = app.root.winfo_height()
-        x = self.anchor_x + max(0, (self.anchor_w - width) // 2)
-        y = self.anchor_y + max(0, (self.anchor_h - height) // 2)
-        self.top.geometry(f"{width}x{height}+{x}+{y}")
+        work_left, work_top, work_w, work_h = theme.work_area(app.root)
+        w = min(px(width), max(px(360), work_w - px(48)))
+        h = min(px(height), max(px(300), work_h - px(64)))
+        try:
+            ax = app.root.winfo_rootx()
+            ay = app.root.winfo_rooty()
+            aw = app.root.winfo_width()
+            ah = app.root.winfo_height()
+            x = ax + max(0, (aw - w) // 2)
+            y = ay + max(0, (ah - h) // 2)
+        except Exception:
+            x = work_left + max(0, (work_w - w) // 2)
+            y = work_top + max(0, (work_h - h) // 2)
+        x = max(work_left, min(x, work_left + work_w - w))
+        y = max(work_top, min(y, work_top + work_h - h))
+        self.top.geometry(f"{w}x{h}+{x}+{y}")
         if resizable:
-            self.top.minsize(min(width, px(620)), min(height, px(420)))
+            self.top.minsize(min(w, px(560)), min(h, px(400)))
         else:
             self.top.resizable(False, False)
-        self.top.grid_rowconfigure(0, weight=1)
-        self.top.grid_columnconfigure(0, weight=1)
         self.closed = False
+        self.show()
 
     def show(self):
         try:
-            self.top.grab_set()
+            self.top.update_idletasks()
+            self.top.lift()
             self.top.focus_set()
+            self.top.grab_set()
+        except tk.TclError:
+            try:
+                self.top.after(60, self._grab_later)
+            except tk.TclError:
+                pass
+
+    def _grab_later(self):
+        if self.closed:
+            return
+        try:
+            self.top.grab_set()
         except tk.TclError:
             pass
 
@@ -95,7 +99,7 @@ class BaseDialog:
 class ConfigDialog(BaseDialog):
     def __init__(self, app):
         super().__init__(app, "内部配置 · modelport.json", 980, 720)
-        self.loading = label(self.top, "正在读取内部配置…", 10, MUTED, bg=BG)
+        self.loading = ttk.Label(self.top, text="正在读取内部配置…", style="Muted.TLabel")
         self.loading.place(relx=0.5, rely=0.5, anchor="center")
         app.run_async(lambda: app.api.get("/api/config"), self._build, self._load_failed)
 
@@ -110,66 +114,46 @@ class ConfigDialog(BaseDialog):
             return
         if self.loading.winfo_exists():
             self.loading.destroy()
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=18, pady=16)
-        root.grid_rowconfigure(3, weight=1)
+        root = ttk.Frame(self.top, style="TFrame", padding=(px(18), px(16)))
+        root.pack(fill="both", expand=True)
+        root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
 
-        label(root, "内部配置", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        config_subtitle = label(
-            root,
-            "人类可读的单一事实来源；导出时再转换成 OpenCode / MiMo Code / Pi / Oh My Pi / ZCode / DeepSeek Harness 的格式。",
-            9,
-            MUTED,
-            wraplength=px(560),
-        )
-        config_subtitle.grid(row=1, column=0, sticky="w", pady=(px(2), px(8)))
-        root.bind(
-            "<Configure>",
-            lambda e: config_subtitle.configure(wraplength=max(px(160), e.width)),
-        )
+        ttk.Label(root, text="内部配置", style="Title.TLabel").grid(row=0, column=0, sticky="w")
 
         meta = card(root, padx=12, pady=9)
-        meta.grid(row=2, column=0, sticky="ew", pady=(0, 10))
-        for idx, (name, path) in enumerate(
-            [("配置文件", loaded.get("path", "")), ("Schema", loaded.get("schemaPath", ""))]
-        ):
+        meta.grid(row=1, column=0, sticky="ew", pady=(px(8), px(10)))
+        for name, path in [
+            ("配置文件", loaded.get("path", "")), ("Schema", loaded.get("schemaPath", "")),
+        ]:
             row = tk.Frame(meta, bg=CARD)
-            row.pack(fill="x", pady=2)
-            label(row, name, 8, FAINT, bg=CARD, width=9).pack(side="left")
-            mono_label(row, path, 8, TEXT, bg=CARD).pack(side="left", fill="x", expand=True)
+            row.pack(fill="x", pady=px(2))
+            ttk.Label(row, text=name, style="CardFaint.TLabel", width=9).pack(side="left")
+            ttk.Label(row, text=path, style="Card.TLabel", font=mono(8)).pack(side="left", fill="x", expand=True)
 
-        body = tk.Frame(root, bg=BG)
-        body.grid(row=3, column=0, sticky="nsew")
+        body = ttk.Frame(root, style="TFrame")
+        body.grid(row=2, column=0, sticky="nsew")
         body.grid_rowconfigure(1, weight=1)
         body.grid_columnconfigure(0, weight=1)
 
-        warn = tk.Frame(body, bg=WARNING_SOFT, padx=10, pady=8)
-        warn.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        label(
+        warn = tk.Frame(body, bg=WARNING_SOFT)
+        warn.grid(row=0, column=0, sticky="ew", pady=(0, px(8)))
+        warn_label = tk.Label(
             warn,
-            "⚠ 这里不保存 API Key。密钥在本机凭据库中，或由 apiKeyEnv 指向的环境变量提供；"
-            "自定义请求头会原样保存，请不要把密钥放进 header。修改后先点“保存”或“重新加载”，再导出。",
-            9,
-            WARNING,
-            bg=WARNING_SOFT,
-            wraplength=900,
-        ).pack(anchor="w")
+            text="⚠ 这里不保存 API Key；自定义请求头会原样保存，请勿把密钥写入 header。",
+            font=font(9), bg=WARNING_SOFT, fg=WARNING, anchor="w", justify="left", wraplength=px(880),
+            padx=px(10), pady=px(6),
+        )
+        warn_label.pack(fill="x")
+        warn.bind("<Configure>", lambda e: warn_label.configure(wraplength=max(px(200), e.width - px(24))))
 
         editor_wrap = tk.Frame(body, bg=BORDER, padx=1, pady=1)
         editor_wrap.grid(row=1, column=0, sticky="nsew")
         editor_wrap.grid_rowconfigure(0, weight=1)
         editor_wrap.grid_columnconfigure(0, weight=1)
         self.editor = tk.Text(
-            editor_wrap,
-            bg=CODE_BG,
-            fg=CODE_TEXT,
-            insertbackground=CODE_TEXT,
-            font=mono(10),
-            relief="flat",
-            bd=0,
-            wrap="none",
-            undo=True,
+            editor_wrap, bg=CODE_BG, fg=CODE_TEXT, insertbackground=TEXT, font=mono(10),
+            relief="flat", bd=0, wrap="none", undo=True,
         )
         self.editor.grid(row=0, column=0, sticky="nsew")
         vbar = ttk.Scrollbar(editor_wrap, orient="vertical", command=self.editor.yview)
@@ -184,21 +168,19 @@ class ConfigDialog(BaseDialog):
         )
         self.editor.insert("1.0", text)
 
-        self.error_label = label(body, "", 9, DANGER, bg=BG, wraplength=900)
-
+        self.error_label = tk.Label(body, text="", font=font(9), bg=BG, fg=DANGER, anchor="w", justify="left", wraplength=px(880))
+        self.error_label.grid(row=2, column=0, sticky="ew", pady=(px(6), 0))
         if loaded.get("error"):
             self.error_label.configure(text="现有配置无法解析：" + str(loaded.get("error")))
-            self.error_label.grid(row=3, column=0, sticky="ew", pady=(6, 0))
 
         footer = tk.Frame(root, bg=BG)
-        footer.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        footer.grid(row=3, column=0, sticky="ew", pady=(px(12), 0))
         self.save_btn = primary_button(footer, "保存", self._save)
-        self.save_btn.pack(side="right", padx=(6, 0))
+        self.save_btn.pack(side="right")
         self.reload_btn = secondary_button(footer, "重新加载磁盘文件", self._reload)
-        self.reload_btn.pack(side="right", padx=(6, 0))
-        secondary_button(footer, "复制路径", lambda: self._copy_path(loaded)).pack(side="right", padx=(6, 0))
-        secondary_button(footer, "关闭", self.close).pack(side="right")
-        label(footer, "保存后自动重建界面。", 8, FAINT).pack(side="left")
+        self.reload_btn.pack(side="right", padx=(0, px(6)))
+        secondary_button(footer, "复制路径", lambda: self._copy_path(loaded)).pack(side="right", padx=(0, px(6)))
+        secondary_button(footer, "关闭", self.close).pack(side="right", padx=(0, px(6)))
 
     def _copy_path(self, loaded):
         copy_to_clipboard(self.top, loaded.get("path", ""))
@@ -253,255 +235,108 @@ class ConfigDialog(BaseDialog):
         self.error_label.configure(text=str(exc))
 
 
-class ImportDialog(BaseDialog):
-    def __init__(self, app):
-        super().__init__(app, "导入现有配置", 920, 680)
-        self.candidates = []
-        self.vars = {}
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=18, pady=16)
-        root.grid_rowconfigure(2, weight=1)
-        root.grid_columnconfigure(0, weight=1)
-
-        label(root, "导入现有配置", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(
-            root,
-            "从本机已有的 OpenCode / MiMo Code / Pi / Oh My Pi / ZCode 配置中读取提供商与模型，不会修改原文件。",
-            9,
-            MUTED,
-        ).grid(row=1, column=0, sticky="w", pady=(2, 10))
-
-        self.scroll = ScrollableFrame(root, bg=BG)
-        self.scroll.grid(row=2, column=0, sticky="nsew")
-        self.body = self.scroll.inner
-
-        footer = tk.Frame(root, bg=BG)
-        footer.grid(row=3, column=0, sticky="ew", pady=(12, 0))
-        self.import_btn = primary_button(footer, "导入选中", self._import, state="disabled")
-        self.import_btn.pack(side="right", padx=(6, 0))
-        self.rescan_btn = secondary_button(footer, "重新扫描", self._scan)
-        self.rescan_btn.pack(side="right", padx=(6, 0))
-        secondary_button(footer, "关闭", self.close).pack(side="right")
-        self.hint = label(footer, "", 8, FAINT)
-        self.hint.pack(side="left")
-        self._scan()
-        self.show()
-
-    def _scan(self):
-        if self.closed:
-            return
-        for widget in self.body.winfo_children():
-            widget.destroy()
-        label(self.body, "正在扫描本机配置…", 10, MUTED).pack(anchor="w", padx=8, pady=14)
-        self.candidates = []
-        self.vars = {}
-        self.import_btn.configure(state="disabled", text="导入选中")
-        self.hint.configure(text="")
-        self.rescan_btn.configure(state="disabled")
-        self.app.run_async(
-            lambda: self.app.api.get("/api/import/scan"),
-            self._render,
-            self._failed,
-        )
-
-    def _failed(self, exc):
-        if self.closed:
-            return
-        if self.rescan_btn.winfo_exists():
-            self.rescan_btn.configure(state="normal")
-        label(self.body, f"扫描失败：{exc}", 10, DANGER, bg=BG, wraplength=820).pack(anchor="w", padx=8, pady=14)
-
-    def _render(self, data):
-        if self.closed:
-            return
-        self.rescan_btn.configure(state="normal")
-        for widget in self.body.winfo_children():
-            widget.destroy()
-        warnings = data.get("warnings") or []
-        if warnings:
-            box = tk.Frame(self.body, bg=WARNING_SOFT, padx=10, pady=8)
-            box.pack(fill="x", padx=8, pady=(0, 8))
-            label(box, "\n".join(str(w) for w in warnings), 9, WARNING, bg=WARNING_SOFT, wraplength=820).pack(anchor="w")
-        self.candidates = data.get("candidates") or []
-        if not self.candidates:
-            label(self.body, "没有发现可导入的配置。", 10, MUTED).pack(anchor="w", padx=8, pady=18)
-            return
-        for idx, cand in enumerate(self.candidates):
-            existing = bool(cand.get("existingId"))
-            row_card = card(self.body, padx=12, pady=10)
-            row_card.pack(fill="x", padx=8, pady=4)
-            var = tk.BooleanVar(value=not existing)
-            self.vars[idx] = var
-            top = tk.Frame(row_card, bg=CARD)
-            top.pack(fill="x")
-            cb = tk.Checkbutton(
-                top,
-                variable=var,
-                bg=CARD,
-                activebackground=CARD,
-                command=self._sync_import_button,
-                state="disabled" if existing else "normal",
-                cursor="arrow" if existing else "hand2",
-            )
-            cb.pack(side="left", padx=(0, 6))
-            title = tk.Frame(top, bg=CARD)
-            title.pack(side="left", fill="x", expand=True)
-            label(title, str(cand.get("label") or cand.get("providerId") or "未命名"), 10, TEXT, True, bg=CARD).pack(
-                side="left"
-            )
-            label(
-                title,
-                f"  {cand.get('baseUrl', '')}",
-                8,
-                FAINT,
-                bg=CARD,
-            ).pack(side="left", padx=(4, 0))
-            tags = tk.Frame(row_card, bg=CARD)
-            tags.pack(fill="x", padx=(28, 0), pady=(5, 0))
-            for text, fg, bgc in [
-                (str(cand.get("protocol", "")), BLUE, BLUE_SOFT),
-                (f"{cand.get('modelCount', 0)} 个模型", MUTED, BG),
-                (
-                    "已保存密钥" if cand.get("hasKey") else "无 Key",
-                    ACCENT_DARK if cand.get("hasKey") else WARNING,
-                    ACCENT_SOFT if cand.get("hasKey") else WARNING_SOFT,
-                ),
-                ("已存在" if existing else f"来自 {cand.get('source', '')}", PURPLE if existing else MUTED, PURPLE_SOFT if existing else BG),
-                ("跳过" if existing else "可导入", WARNING if existing else ACCENT_DARK, WARNING_SOFT if existing else ACCENT_SOFT),
-            ]:
-                badge(tags, text, bgc, fg, size=8, padx=6, pady=1).pack(side="left", padx=(0, 4))
-            mono_label(row_card, str(cand.get("sourcePath", "")), 8, FAINT, bg=CARD).pack(
-                anchor="w", padx=(28, 0), pady=(4, 0)
-            )
-        self._sync_import_button()
-
-    def _sync_import_button(self):
-        ids = [
-            str(self.candidates[idx].get("id"))
-            for idx, var in self.vars.items()
-            if var.get()
-        ]
-        if ids:
-            self.import_btn.configure(state="normal", text=f"导入 {len(ids)} 个提供商")
-        else:
-            self.import_btn.configure(state="disabled", text="导入选中")
-        self.hint.configure(text=f"发现 {len(self.candidates)} 个候选提供商")
-
-    def _import(self):
-        if self.closed:
-            return
-        ids = [
-            str(self.candidates[idx].get("id"))
-            for idx, var in self.vars.items()
-            if var.get()
-        ]
-        if not ids:
-            return
-        self.import_btn.configure(state="disabled", text="导入中…")
-        self.rescan_btn.configure(state="disabled")
-        self.app.run_async(
-            lambda: self.app.api.post("/api/import", {"ids": ids}),
-            self._imported,
-            self._import_failed,
-        )
-
-    def _imported(self, result):
-        if self.closed:
-            return
-        self.close()
-        self.app.after_import(result)
-
-    def _import_failed(self, exc):
-        if self.closed:
-            return
-        self.import_btn.configure(state="normal")
-        self.rescan_btn.configure(state="normal")
-        self._sync_import_button()
-        self.app.show_error("导入失败", str(exc), parent=self.top)
-
-
 class BackupsDialog(BaseDialog):
     def __init__(self, app):
-        super().__init__(app, "配置备份", 900, 640)
+        super().__init__(app, "配置备份", 920, 640)
         self.backups = []
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=18, pady=16)
+        self._rows = {}
+        root = ttk.Frame(self.top, style="TFrame", padding=(px(18), px(16)))
+        root.pack(fill="both", expand=True)
         root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
 
-        label(root, "配置备份", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(
-            root,
-            "每次写入前自动备份；恢复会先把当前文件再备份一次。",
-            9,
-            MUTED,
-        ).grid(row=1, column=0, sticky="w", pady=(2, 10))
+        ttk.Label(root, text="配置备份", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            root, text="每次写入前自动备份；恢复会先把当前文件再备份一次。", style="Subtitle.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(px(2), px(10)))
 
-        self.scroll = ScrollableFrame(root, bg=BG)
-        self.scroll.grid(row=2, column=0, sticky="nsew")
-        self.body = self.scroll.inner
+        tree_card = card(root)
+        tree_card.grid(row=2, column=0, sticky="nsew")
+        tree_card.grid_rowconfigure(0, weight=1)
+        tree_card.grid_columnconfigure(0, weight=1)
+        cols = ("time", "target", "path", "size")
+        self.tree = ttk.Treeview(tree_card, columns=cols, show="headings", selectmode="browse")
+        for col, text, width, min_w, anchor, stretch in [
+            ("time", "备份时间", 122, 110, "w", False),
+            ("target", "目标", 122, 90, "w", False),
+            ("path", "原文件路径", 320, 160, "w", True),
+            ("size", "大小", 80, 64, "e", False),
+        ]:
+            self.tree.heading(col, text=text, anchor=anchor)
+            self.tree.column(col, width=px(width), minwidth=px(min_w), stretch=stretch, anchor=anchor)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        ybar = ttk.Scrollbar(tree_card, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=ybar.set)
+        ybar.grid(row=0, column=1, sticky="ns")
+        self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        self.tree.bind("<Double-1>", lambda _e: self._restore_selected())
+        self.empty_label = tk.Label(tree_card, text="", font=font(9), bg=CARD, fg=FAINT, justify="center")
 
-        self.footer = tk.Frame(root, bg=BG)
-        self.footer.grid(row=3, column=0, sticky="ew", pady=(12, 0))
-        secondary_button(self.footer, "关闭", self.close).pack(side="right")
-        self.clear_btn = danger_button(self.footer, "清空全部备份", self._clear)
+        footer = tk.Frame(root, bg=BG)
+        footer.grid(row=3, column=0, sticky="ew", pady=(px(12), 0))
+        self.clear_btn = danger_button(footer, "清空全部备份", self._clear)
         self.clear_btn.pack(side="left")
-
-        self.show()
+        self.restore_btn = primary_button(footer, "恢复所选", self._restore_selected, state="disabled")
+        self.restore_btn.pack(side="right")
+        secondary_button(footer, "关闭", self.close).pack(side="right", padx=(0, px(6)))
         self._load()
 
     def _load(self):
         if self.closed:
             return
-        for widget in self.body.winfo_children():
-            widget.destroy()
-        label(self.body, "正在读取备份…", 10, MUTED).pack(anchor="w", padx=8, pady=14)
+        self.tree.delete(*self.tree.get_children())
+        self._rows = {}
+        self.empty_label.configure(text="正在读取备份…")
+        self.empty_label.place(relx=0.5, rely=0.5, anchor="center")
         self.clear_btn.configure(state="disabled")
+        self.restore_btn.configure(state="disabled")
         self.app.run_async(lambda: self.app.api.get("/api/backups"), self._render, self._failed)
 
     def _failed(self, exc):
         if self.closed:
             return
-        for widget in self.body.winfo_children():
-            widget.destroy()
-        label(self.body, f"读取失败：{exc}", 10, DANGER, wraplength=800).pack(anchor="w", padx=8, pady=14)
+        self.empty_label.configure(text=f"读取失败：{exc}")
+        self.empty_label.place(relx=0.5, rely=0.5, anchor="center")
 
     def _render(self, data):
         if self.closed:
             return
-        for widget in self.body.winfo_children():
-            widget.destroy()
+        self.tree.delete(*self.tree.get_children())
+        self._rows = {}
         self.backups = data.get("backups") or []
         if not self.backups:
-            label(self.body, "还没有备份。", 10, MUTED).pack(anchor="w", padx=8, pady=18)
+            self.empty_label.configure(text="还没有备份。")
+            self.empty_label.place(relx=0.5, rely=0.5, anchor="center")
             self.clear_btn.configure(state="disabled")
+            self.restore_btn.configure(state="disabled")
             return
+        self.empty_label.place_forget()
         self.clear_btn.configure(state="normal")
-        for backup in self.backups:
-            row = card(self.body, padx=12, pady=10)
-            row.pack(fill="x", padx=8, pady=4)
-            top = tk.Frame(row, bg=CARD)
-            top.pack(fill="x")
-            badge(top, str(backup.get("targetName") or backup.get("targetId") or ""), BLUE_SOFT, BLUE, size=8).pack(
-                side="left", padx=(0, 8)
+        self.restore_btn.configure(state="disabled")
+        for idx, backup in enumerate(self.backups):
+            iid = str(idx)
+            self._rows[iid] = backup
+            self.tree.insert(
+                "", "end", iid=iid,
+                values=(
+                    format_time(backup.get("createdAt")),
+                    str(backup.get("targetName") or backup.get("targetId") or ""),
+                    str(backup.get("displayPath") or backup.get("originalPath") or backup.get("backupPath") or ""),
+                    format_size(backup.get("size")),
+                ),
             )
-            label(top, str(backup.get("displayPath") or backup.get("originalPath") or ""), 10, TEXT, True, bg=CARD).pack(
-                side="left", fill="x", expand=True
-            )
-            btn = secondary_button(
-                top,
-                "恢复",
-                lambda b=backup: self._restore(b),
-            )
-            btn.pack(side="right")
-            mono_label(row, str(backup.get("backupPath") or ""), 8, FAINT, bg=CARD).pack(
-                anchor="w", padx=(0, 0), pady=(4, 0)
-            )
-            meta = tk.Frame(row, bg=CARD)
-            meta.pack(fill="x", pady=(4, 0))
-            label(meta, f"{format_time(backup.get('createdAt'))} · {format_size(backup.get('size'))}", 8, MUTED, bg=CARD).pack(
-                side="left"
-            )
+
+    def _on_select(self, _event=None):
+        has_sel = bool(self.tree.selection())
+        self.restore_btn.configure(state="normal" if has_sel else "disabled")
+
+    def _restore_selected(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        backup = self._rows.get(sel[0])
+        if backup:
+            self._restore(backup)
 
     def _restore(self, backup):
         path = backup.get("displayPath") or backup.get("originalPath") or "配置文件"
@@ -559,36 +394,25 @@ class BackupsDialog(BaseDialog):
 
 class RevealDialog(BaseDialog):
     def __init__(self, app, title: str, subtitle: str, content: str):
-        super().__init__(app, title, 900, 640)
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=18, pady=16)
+        super().__init__(app, title, 920, 640)
+        root = ttk.Frame(self.top, style="TFrame", padding=(px(18), px(16)))
+        root.pack(fill="both", expand=True)
         root.grid_rowconfigure(3, weight=1)
         root.grid_columnconfigure(0, weight=1)
-        label(root, title, 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(root, subtitle, 9, MUTED).grid(row=1, column=0, sticky="w", pady=(2, 10))
-        warn = label(
+        ttk.Label(root, text=title, style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(root, text=subtitle, style="Subtitle.TLabel").grid(row=1, column=0, sticky="w", pady=(px(2), px(10)))
+        tk.Label(
             root,
-            "⚠ 以下内容包含真实密钥，请勿粘贴到公开位置。",
-            9,
-            WARNING,
-            bg=WARNING_SOFT,
-            padx=10,
-            pady=7,
-            wraplength=820,
-        )
-        warn.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+            text="⚠ 以下内容包含真实密钥，请勿粘贴到公开位置。",
+            font=font(9), fg=WARNING, bg=WARNING_SOFT, anchor="w", justify="left",
+            padx=px(10), pady=px(7), wraplength=px(840),
+        ).grid(row=2, column=0, sticky="ew", pady=(0, px(10)))
         wrap = tk.Frame(root, bg=BORDER, padx=1, pady=1)
         wrap.grid(row=3, column=0, sticky="nsew")
         wrap.grid_rowconfigure(0, weight=1)
         wrap.grid_columnconfigure(0, weight=1)
         text = tk.Text(
-            wrap,
-            bg=CODE_BG,
-            fg=CODE_TEXT,
-            font=mono(10),
-            relief="flat",
-            wrap="none",
-            bd=0,
+            wrap, bg=CODE_BG, fg=CODE_TEXT, font=mono(10), relief="flat", wrap="none", bd=0,
         )
         text.grid(row=0, column=0, sticky="nsew")
         vbar = ttk.Scrollbar(wrap, orient="vertical", command=text.yview)
@@ -600,49 +424,79 @@ class RevealDialog(BaseDialog):
         text.configure(state="disabled")
 
         footer = tk.Frame(root, bg=BG)
-        footer.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        footer.grid(row=4, column=0, sticky="ew", pady=(px(12), 0))
         primary_button(footer, "关闭", self.close).pack(side="right")
-        secondary_button(
-            footer,
-            "复制完整内容",
-            lambda: self._copy(content),
-        ).pack(side="right", padx=(0, 6))
+        secondary_button(footer, "复制完整内容", lambda: self._copy(content)).pack(side="right", padx=(0, px(6)))
 
     def _copy(self, content):
         copy_to_clipboard(self.top, content)
         self.app.flash_status("已复制完整内容")
 
 
-class ShortcutsDialog(BaseDialog):
+class HintsDialog(BaseDialog):
+    """Read-only dialog listing a preview file's warnings and notes on demand."""
+
+    def __init__(self, app, path: str, warnings: list, notes: list, meta: str = ""):
+        super().__init__(app, "提示与说明", 640, 520)
+        root = ttk.Frame(self.top, style="TFrame", padding=(px(18), px(16)))
+        root.pack(fill="both", expand=True)
+        root.grid_rowconfigure(2, weight=1)
+        root.grid_columnconfigure(0, weight=1)
+        ttk.Label(root, text="提示与说明", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        sub_text = path + (f"  ·  {meta}" if meta else "")
+        sub_label = ttk.Label(root, text=sub_text, style="Subtitle.TLabel", wraplength=px(560))
+        sub_label.grid(row=1, column=0, sticky="w", pady=(px(3), px(10)))
+        root.bind("<Configure>", lambda e: sub_label.configure(wraplength=max(px(200), e.width - px(10))))
+
+        wrap = tk.Frame(root, bg=BORDER, padx=1, pady=1)
+        wrap.grid(row=2, column=0, sticky="nsew")
+        wrap.grid_rowconfigure(0, weight=1)
+        wrap.grid_columnconfigure(0, weight=1)
+        text = tk.Text(
+            wrap, bg=CODE_BG, fg=CODE_TEXT, font=font(9), wrap="word", relief="flat", bd=0,
+            padx=px(12), pady=px(10), spacing1=px(2), spacing3=px(2), state="normal",
+        )
+        text.grid(row=0, column=0, sticky="nsew")
+        bar = ttk.Scrollbar(wrap, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=bar.set)
+        bar.grid(row=0, column=1, sticky="ns")
+        text.tag_configure("section", font=font(10, True), foreground=TEXT)
+        text.tag_configure("warn", foreground=WARNING)
+        text.tag_configure("note", foreground=TEXT)
+        text.tag_configure("meta", foreground=FAINT, font=font(8))
+
+        first = True
+        if warnings:
+            text.insert("end", "提示\n", "section")
+            for item in warnings:
+                text.insert("end", "⚠ " + str(item) + "\n\n", "warn")
+            first = False
+        if notes:
+            if not first:
+                text.insert("end", "\n")
+            text.insert("end", "说明\n", "section")
+            for item in notes:
+                text.insert("end", "• " + str(item) + "\n\n", "note")
+        if not warnings and not notes:
+            text.insert("end", "没有额外的提示或说明。\n", "meta")
+        text.configure(state="disabled")
+        text.yview_moveto(0.0)
+
+        footer = tk.Frame(root, bg=BG)
+        footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
+        primary_button(footer, "关闭", self.close).pack(side="right")
+
+
+class AboutDialog(BaseDialog):
     def __init__(self, app, app_info: dict):
-        super().__init__(app, "快捷键与关于", 560, 520)
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=px(20), pady=px(18))
+        super().__init__(app, "关于 ModelPort", 560, 400)
+        root = ttk.Frame(self.top, style="TFrame", padding=(px(20), px(18)))
+        root.pack(fill="both", expand=True)
         root.grid_rowconfigure(0, weight=1)
         root.grid_columnconfigure(0, weight=1)
-        scroll = ScrollableFrame(root, bg=BG)
-        scroll.grid(row=0, column=0, sticky="nsew")
-        body = scroll.inner
-        label(body, "快捷键", 14, TEXT, True).pack(anchor="w")
-        rows = [
-            ("Ctrl + K", "打开命令面板（跳转 / 搜索）"),
-            ("Ctrl + 1", "返回模型工作区"),
-            ("Ctrl + 2", "打开「预览与应用」工作区"),
-            ("Ctrl + N", "添加提供商"),
-            ("Ctrl + I", "导入现有配置"),
-            ("F5", "刷新状态并重新发现当前提供商"),
-            ("Ctrl + Enter", "在预览工作区应用配置"),
-            ("Esc", "关闭当前对话框"),
-        ]
-        table = card(body, padx=14, pady=10)
-        table.pack(fill="x", pady=(px(10), px(14)))
-        for key, desc in rows:
-            row = tk.Frame(table, bg=CARD)
-            row.pack(fill="x", pady=px(3))
-            mono_label(row, key, 9, ACCENT_DARK, True, bg=CARD, width=22).pack(side="left")
-            label(row, desc, 9, MUTED, bg=CARD).pack(side="left")
-
-        label(body, "关于 ModelPort", 12, TEXT, True).pack(anchor="w")
+        body = tk.Frame(root, bg=BG)
+        body.grid(row=0, column=0, sticky="nsew")
+        ttk.Label(body, text="关于 ModelPort", style="Heading.TLabel").pack(anchor="w")
         info = (
             f"版本 v{app_info.get('version', '')}\n"
             f"本地服务：{app_info.get('home', '')}\n"
@@ -650,18 +504,16 @@ class ShortcutsDialog(BaseDialog):
             f"运行环境：Node {app_info.get('runtime', '')}"
         )
         about = card(body, padx=14, pady=10)
-        about.pack(fill="x", pady=(px(8), px(12)))
-        label(about, info, 9, MUTED, bg=CARD, wraplength=px(440)).pack(anchor="w")
-        label(
-            body,
-            "所有请求都从本机直接发往你填写的模型服务，不经过任何第三方服务器。",
-            9,
-            FAINT,
-            wraplength=px(440),
+        about.pack(fill="x", pady=(px(10), px(10)))
+        ttk.Label(about, text=info, style="CardMuted.TLabel", justify="left").pack(anchor="w")
+        ttk.Label(
+            body, text="所有请求都从本机直接发往你填写的模型服务，不经过任何第三方服务器。",
+            style="Faint.TLabel", wraplength=px(500),
         ).pack(anchor="w")
         footer = tk.Frame(root, bg=BG)
         footer.grid(row=1, column=0, sticky="ew", pady=(px(10), 0))
         primary_button(footer, "关闭", self.close).pack(side="right")
+
 
 class ProviderDialog(BaseDialog):
     """Modal provider editor used by the desktop workbench."""
@@ -671,7 +523,10 @@ class ProviderDialog(BaseDialog):
     def __init__(self, app, connection=None):
         self.editing = connection is not None
         self.editing_id = connection.get("id") if connection else None
-        super().__init__(app, "编辑提供商" if self.editing else "添加提供商", 640, 640)
+        super().__init__(app, "编辑提供商" if self.editing else "添加提供商", 640, 660)
+        self._dlg_w = px(640)
+        self._collapsed_h = px(470)
+        self._expanded_h = px(660)
         self.name_var = tk.StringVar(value=(connection or {}).get("label") or "")
         self.protocol_var = tk.StringVar()
         self.url_var = tk.StringVar(value=(connection or {}).get("baseUrl") or "")
@@ -682,88 +537,87 @@ class ProviderDialog(BaseDialog):
         self._advanced_visible = False
         self._busy = False
 
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=px(20), pady=px(16))
+        root = ttk.Frame(self.top, style="TFrame", padding=(px(20), px(16)))
+        root.pack(fill="both", expand=True)
         root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
-        label(root, "编辑提供商" if self.editing else "添加提供商", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(
+        ttk.Label(root, text="编辑提供商" if self.editing else "添加提供商", style="Title.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        ttk.Label(
             root,
-            "修改连接信息；更改协议或地址后会清空已发现的模型。" if self.editing
-            else "填写地址和密钥后，可立即测试并获取模型。密钥仅保存在本机。",
-            9, MUTED, wraplength=px(520),
+            text="更改协议或地址后会清空已发现的模型。" if self.editing
+            else "填写连接信息并测试获取模型；密钥仅保存在本机。",
+            style="Subtitle.TLabel", wraplength=px(560),
         ).grid(row=1, column=0, sticky="w", pady=(px(3), px(10)))
 
-        self.form_scroll = ScrollableFrame(root, bg=BG)
-        self.form_scroll.grid(row=2, column=0, sticky="nsew")
-        form = card(self.form_scroll.inner, padx=14, pady=12)
-        form.pack(fill="x", pady=(0, px(4)), padx=px(2))
-        inner = tk.Frame(form, bg=CARD)
-        inner.pack(fill="x")
+        form_card = card(root)
+        form_card.grid(row=2, column=0, sticky="nsew")
+        form = ttk.Frame(form_card, style="Card.TFrame")
+        form.pack(fill="x", padx=px(14), pady=px(12))
 
-        row = tk.Frame(inner, bg=CARD)
-        row.pack(fill="x", pady=(0, px(8)))
+        row = ttk.Frame(form, style="Card.TFrame")
+        row.pack(fill="x", pady=(0, px(10)))
         row.grid_columnconfigure(0, weight=1, uniform="pf")
         row.grid_columnconfigure(1, weight=1, uniform="pf")
 
-        col = tk.Frame(row, bg=CARD)
+        col = ttk.Frame(row, style="Card.TFrame")
         col.grid(row=0, column=0, sticky="ew", padx=(0, px(8)))
-        label(col, "名称", 8, MUTED, True, bg=CARD).pack(anchor="w")
+        ttk.Label(col, text="名称", style="CardMuted.TLabel").pack(anchor="w")
         self.name_entry = entry(col, self.name_var, width=22)
         self.name_entry.pack(fill="x", pady=(px(3), 0))
 
-        col = tk.Frame(row, bg=CARD)
+        col = ttk.Frame(row, style="Card.TFrame")
         col.grid(row=0, column=1, sticky="ew", padx=(px(8), 0))
-        label(col, "协议", 8, MUTED, True, bg=CARD).pack(anchor="w")
+        ttk.Label(col, text="协议", style="CardMuted.TLabel").pack(anchor="w")
         self.protocol_combo = combo(col, self.protocol_var, [], width=24)
         self.protocol_combo.pack(fill="x", pady=(px(3), 0))
-        self.protocol_combo.bind("<<ComboboxSelected>>", self._on_protocol_changed)
-        self.protocol_hint = label(col, "", 8, FAINT, bg=CARD, wraplength=px(240))
-        self.protocol_hint.pack(anchor="w", pady=(px(2), 0))
+        self.protocol_combo.bind("<<ComboboxSelected>>", self._on_protocol_changed, add="+")
+        self.protocol_hint = ttk.Label(col, text="", style="CardFaint.TLabel", wraplength=px(250))
+        self.protocol_hint.pack(anchor="w", pady=(px(3), 0))
 
-        label(inner, "Base URL", 8, MUTED, True, bg=CARD).pack(anchor="w")
-        self.url_entry = entry(inner, self.url_var, width=48)
+        ttk.Label(form, text="Base URL", style="CardMuted.TLabel").pack(anchor="w")
+        self.url_entry = entry(form, self.url_var, width=48)
         self.url_entry.pack(fill="x", pady=(px(3), px(2)))
-        self.url_hint = label(inner, "", 8, FAINT, bg=CARD, wraplength=px(520))
+        self.url_hint = ttk.Label(form, text="", style="CardFaint.TLabel", wraplength=px(520))
         self.url_hint.pack(anchor="w", pady=(0, px(8)))
 
-        key_head = tk.Frame(inner, bg=CARD)
+        key_head = ttk.Frame(form, style="Card.TFrame")
         key_head.pack(fill="x")
-        self.key_label = label(key_head, "API Key", 8, MUTED, True, bg=CARD)
+        self.key_label = ttk.Label(key_head, text="API Key", style="CardMuted.TLabel")
         self.key_label.pack(side="left")
-        self.show_key_check = tk.Checkbutton(
-            key_head, text="显示密钥", variable=self.show_key_var, command=self._apply_key_visibility,
-            font=font(8), bg=CARD, activebackground=CARD, fg=FAINT, selectcolor=CARD,
-            highlightthickness=0, bd=0, cursor="hand2",
+        self.show_key_check = ttk.Checkbutton(
+            key_head, text="显示密钥", variable=self.show_key_var,
+            command=self._apply_key_visibility, style="Card.TCheckbutton",
         )
         self.show_key_check.pack(side="right")
-        self.key_entry = entry(inner, self.key_var, width=48, show="•")
+        self.key_entry = entry(form, self.key_var, width=48, show="•")
         self.key_entry.pack(fill="x", pady=(px(3), px(2)))
-        self.key_hint = label(inner, "", 8, FAINT, bg=CARD, wraplength=px(520))
+        self.key_hint = ttk.Label(form, text="", style="CardFaint.TLabel", wraplength=px(520))
         self.key_hint.pack(anchor="w", pady=(0, px(6)))
 
-        self.advanced_toggle = tk.Checkbutton(
-            inner, text="高级设置：密钥环境变量、自定义请求头、模型发现路径",
-            command=self._toggle_advanced, font=font(8), bg=CARD, activebackground=CARD,
-            fg=MUTED, selectcolor=CARD, highlightthickness=0, bd=0, cursor="hand2",
+        self.advanced_toggle = ttk.Checkbutton(
+            form, text="高级设置：环境变量 / 请求头 / 发现路径",
+            command=self._toggle_advanced, style="Card.TCheckbutton",
         )
         self.advanced_toggle.pack(anchor="w", pady=(0, px(4)))
 
-        self.advanced_frame = tk.Frame(inner, bg=CARD)
-        label(self.advanced_frame, "密钥环境变量名（可选）", 8, MUTED, True, bg=CARD).pack(anchor="w")
+        self.advanced_frame = ttk.Frame(form, style="Card.TFrame")
+        ttk.Label(self.advanced_frame, text="密钥环境变量名（可选）", style="CardMuted.TLabel").pack(anchor="w")
         entry(self.advanced_frame, self.key_env_var, width=48).pack(fill="x", pady=(px(2), px(6)))
-        label(self.advanced_frame, "自定义请求头（JSON 对象，可选）", 8, MUTED, True, bg=CARD).pack(anchor="w")
+        ttk.Label(self.advanced_frame, text="自定义请求头（JSON 对象，可选）", style="CardMuted.TLabel").pack(anchor="w")
         self.headers_text = tk.Text(
             self.advanced_frame, height=2, font=mono(9), bg="#FFFFFF", fg=TEXT,
-            relief="solid", bd=1, highlightthickness=0, wrap="none",
+            relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
+            highlightcolor=ACCENT, wrap="none",
         )
         self.headers_text.pack(fill="x", pady=(px(2), px(6)))
-        label(self.advanced_frame, "模型发现路径（可选）", 8, MUTED, True, bg=CARD).pack(anchor="w")
+        ttk.Label(self.advanced_frame, text="模型发现路径（可选）", style="CardMuted.TLabel").pack(anchor="w")
         entry(self.advanced_frame, self.discover_var, width=48).pack(fill="x", pady=(px(2), px(2)))
-        label(self.advanced_frame, "例如 /v1/models，留空按协议自动拼接。", 8, FAINT, bg=CARD).pack(anchor="w")
+        ttk.Label(self.advanced_frame, text="例如 /v1/models，留空按协议自动拼接。", style="CardFaint.TLabel").pack(anchor="w")
 
         self.error_label = tk.Label(
-            inner, text="", font=font(9), bg=CARD, fg=DANGER, anchor="w", justify="left", wraplength=px(500),
+            form, text="", font=font(9), bg=CARD, fg=DANGER, anchor="w", justify="left", wraplength=px(520),
         )
         self.error_label.pack(fill="x", pady=(px(6), 0))
 
@@ -775,7 +629,6 @@ class ProviderDialog(BaseDialog):
         self.save_only_btn.pack(side="right", padx=(0, px(6)))
         self.save_discover_btn = primary_button(footer, "测试并获取模型", lambda: self._save(True))
         self.save_discover_btn.pack(side="right", padx=(0, px(6)))
-        label(footer, "密钥只保存在本机凭据库中", 8, FAINT).pack(side="left")
 
         conn = connection or {}
         self.protocol_id = conn.get("protocol") or "openai-chat"
@@ -785,13 +638,27 @@ class ProviderDialog(BaseDialog):
                 self.headers_text.insert("1.0", json.dumps(headers, ensure_ascii=False, indent=2))
             if conn.get("keyEnv") or conn.get("discoverPath") or headers:
                 self._advanced_visible = True
-                self.advanced_toggle.select()
+                self.advanced_toggle.state(["selected"])
                 self.advanced_frame.pack(fill="x", pady=(px(2), px(4)), before=self.error_label)
         self._sync_chrome()
         self.top.bind("<Return>", lambda _e: self._save(True) if not self._busy else None)
+        self._resize_form()
         self.show()
         try:
             self.name_entry.focus_set()
+        except tk.TclError:
+            pass
+
+    def _resize_form(self):
+        h = self._expanded_h if self._advanced_visible else self._collapsed_h
+        try:
+            rx = self.app.root.winfo_rootx()
+            ry = self.app.root.winfo_rooty()
+            rw = self.app.root.winfo_width()
+            rh = self.app.root.winfo_height()
+            x = rx + max(0, (rw - self._dlg_w) // 2)
+            y = ry + max(0, (rh - h) // 2)
+            self.top.geometry(f"{self._dlg_w}x{h}+{x}+{y}")
         except tk.TclError:
             pass
 
@@ -828,13 +695,10 @@ class ProviderDialog(BaseDialog):
         if self.editing:
             conn = self.app.connection_by_id(self.editing_id) or {}
             self.key_label.configure(text="API Key（留空保持不变）")
-            if conn.get("hasKey"):
-                hint = "已保存密钥，留空保持不变。"
-            else:
-                hint = "该提供商尚未保存密钥。"
+            hint = "已保存密钥。" if conn.get("hasKey") else "尚未保存密钥。"
         else:
             self.key_label.configure(text="API Key")
-            hint = "留空则使用无鉴权端点；密钥仅保存在本机。"
+            hint = "留空表示无鉴权端点。"
         self.key_hint.configure(text=hint)
 
     def _apply_key_visibility(self):
@@ -846,6 +710,7 @@ class ProviderDialog(BaseDialog):
             self.advanced_frame.pack(fill="x", pady=(px(2), px(4)), before=self.error_label)
         else:
             self.advanced_frame.pack_forget()
+        self._resize_form()
 
     def _set_busy(self, busy, text=""):
         self._busy = busy
@@ -940,232 +805,12 @@ class ProviderDialog(BaseDialog):
 
         self.app.run_async(work, saved, failed)
 
-class ExportOptionsDialog(BaseDialog):
-    """Export limits and per-target key mode / custom path settings."""
-
-    def __init__(self, app):
-        super().__init__(app, "导出限制与目标选项", 720, 660)
-        from page_targets import CAP_OPTIONS, REASONING_OPTIONS
-
-        self._cap_options = CAP_OPTIONS
-        self._reasoning_options = REASONING_OPTIONS
-        self._updating = False
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=px(18), pady=px(14))
-        root.grid_rowconfigure(2, weight=1)
-        root.grid_columnconfigure(0, weight=1)
-
-        label(root, "导出限制与目标选项", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        export_subtitle = label(
-            root,
-            "最大输出/上下文上限与能力导出只影响生成结果；目标密钥写法与自定义路径按助手分别保存。",
-            9, MUTED, wraplength=px(560),
-        )
-        export_subtitle.grid(row=1, column=0, sticky="w", pady=(px(4), px(8)))
-        root.bind(
-            "<Configure>",
-            lambda e: export_subtitle.configure(wraplength=max(px(160), e.width)),
-        )
-
-        scroll = ScrollableFrame(root, bg=BG)
-        scroll.grid(row=2, column=0, sticky="nsew")
-        body = scroll.inner
-
-        # ---------------- export limits
-        limits = card(body, padx=12, pady=10)
-        limits.pack(fill="x", padx=px(4), pady=px(4))
-        label(limits, "导出限制", 10, TEXT, True, bg=CARD).pack(anchor="w")
-        limits_grid = tk.Frame(limits, bg=CARD)
-        limits_grid.pack(fill="x", pady=(px(6), px(4)))
-        limits_grid.grid_columnconfigure(2, weight=1)
-        label(limits_grid, "最大上下文上限（0 = 不限制）", 8, MUTED, True, bg=CARD).grid(
-            row=0, column=0, sticky="w", pady=(0, px(4))
-        )
-        self.max_context_var = tk.StringVar(value=self._limit_text(app.limits.get("maxContext")))
-        self.max_context_entry = entry(limits_grid, self.max_context_var, width=12)
-        self.max_context_entry.grid(row=0, column=1, sticky="w", padx=(px(8), px(6)), pady=(0, px(4)))
-        self.max_context_entry.bind("<FocusOut>", self._commit_max_context)
-        self.max_context_entry.bind("<Return>", self._commit_max_context)
-        self.context_preview = label(limits_grid, "", 8, FAINT, bg=CARD)
-        self.context_preview.grid(row=0, column=2, sticky="w", pady=(0, px(4)))
-
-        label(limits_grid, "最大输出上限（0 = 不限制）", 8, MUTED, True, bg=CARD).grid(
-            row=1, column=0, sticky="w"
-        )
-        self.max_output_var = tk.StringVar(value=self._limit_text(app.limits.get("maxOutput")))
-        self.max_entry = entry(limits_grid, self.max_output_var, width=12)
-        self.max_entry.grid(row=1, column=1, sticky="w", padx=(px(8), px(6)))
-        self.max_entry.bind("<FocusOut>", self._commit_max_output)
-        self.max_entry.bind("<Return>", self._commit_max_output)
-        self.max_preview = label(limits_grid, "", 8, FAINT, bg=CARD)
-        self.max_preview.grid(row=1, column=2, sticky="w")
-
-        cap_row = tk.Frame(limits, bg=CARD)
-        cap_row.pack(fill="x", pady=(px(2), 0))
-        for idx, (text, options, initial, handler) in enumerate(
-            [
-                ("推理能力", self._reasoning_options, app.reasoning_mode, self._commit_reasoning),
-                ("图片输入", self._cap_options, app.capability_modes.get("vision"), self._commit_vision),
-                ("工具调用", self._cap_options, app.capability_modes.get("tools"), self._commit_tools),
-            ]
-        ):
-            cap_row.grid_columnconfigure(idx, weight=1, uniform="opt-cols")
-            col = tk.Frame(cap_row, bg=CARD)
-            col.grid(row=0, column=idx, sticky="ew", padx=(0, px(10) if idx < 2 else 0))
-            label(col, text, 8, MUTED, True, bg=CARD).pack(anchor="w")
-            var = tk.StringVar(value=next((t for t, c in options if c == initial), options[0][0]))
-            cb = combo(col, var, [t for t, _c in options], width=10)
-            cb.pack(fill="x", pady=(px(3), 0))
-            cb.bind("<<ComboboxSelected>>", lambda _e, v=var, o=options, h=handler: self._commit_mode(v, o, h))
-            if text == "推理能力":
-                self.reasoning_var = var
-            elif text == "图片输入":
-                self.vision_var = var
-            else:
-                self.tools_var = var
-        label(
-            limits,
-            "0 = 不限制；能力调整只影响本次导出，不改动模型原始元数据与逐模型覆盖项。",
-            8, FAINT, bg=CARD,
-        ).pack(anchor="w", pady=(px(5), 0))
-        self._refresh_context_preview()
-        self._refresh_max_preview()
-
-        # ---------------- per-target options
-        for target in app.targets:
-            tid = target.get("id")
-            opts = app.options_for(tid)
-            tcard = card(body, padx=12, pady=8)
-            tcard.pack(fill="x", padx=px(4), pady=px(4))
-            top = tk.Frame(tcard, bg=CARD)
-            top.pack(fill="x")
-            label(top, str(target.get("name") or tid), 10, TEXT, True, bg=CARD).pack(side="left")
-            defaults = target.get("defaults") or {}
-            path_text = str(target.get("displayPath") or target.get("path") or "未检测到默认路径")
-            label(top, path_text, 8, FAINT, bg=CARD).pack(side="right")
-            row = tk.Frame(tcard, bg=CARD)
-            row.pack(fill="x", pady=(px(5), 0))
-            row.grid_columnconfigure(1, weight=1)
-
-            label(row, "密钥写法", 8, MUTED, True, bg=CARD).grid(row=0, column=0, sticky="w", padx=(0, px(6)))
-            key_meta = target.get("keyModes") or ["literal", "env", "none"]
-            labels = target.get("keyModeLabels") or {}
-            current_mode = opts.get("keyMode") or defaults.get("keyMode") or key_meta[0]
-            key_var = tk.StringVar(value=labels.get(current_mode, current_mode))
-            key_combo = combo(row, key_var, [labels.get(m, m) for m in key_meta], width=13)
-            key_combo.grid(row=0, column=1, sticky="w", padx=(0, px(10)))
-            key_combo.bind(
-                "<<ComboboxSelected>>",
-                lambda _e, v=key_var, t=tid, meta=key_meta, lab=labels: self._commit_target_key(t, v, meta, lab),
-            )
-            label(row, "自定义路径", 8, MUTED, True, bg=CARD).grid(row=0, column=2, sticky="w", padx=(0, px(6)))
-            path_var = tk.StringVar(value=str(opts.get("configPath") or ""))
-            path_entry = entry(row, path_var, width=20)
-            path_entry.grid(row=0, column=3, sticky="ew")
-            path_entry.bind("<FocusOut>", lambda _e, t=tid, v=path_var: self._commit_target_path(t, v))
-            path_entry.bind("<Return>", lambda _e, t=tid, v=path_var: self._commit_target_path(t, v))
-            label(
-                row, f"默认：{path_text}", 7, FAINT, bg=CARD,
-            ).grid(row=1, column=1, columnspan=3, sticky="w", pady=(px(2), 0))
-            # 保存引用防止变量被回收
-            tcard._vars = (key_var, path_var, key_combo, path_entry)
-
-        footer = tk.Frame(root, bg=BG)
-        footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
-        label(footer, "修改会立即保存并在下次生成预览时生效。", 8, FAINT).pack(side="left")
-        primary_button(footer, "关闭", self.close).pack(side="right")
-
-    @staticmethod
-    def _limit_text(value):
-        try:
-            number = int(value or 0)
-        except (TypeError, ValueError):
-            number = 0
-        return str(number) if number > 0 else ""
-
-    def _refresh_context_preview(self):
-        cap = int(self.app.limits.get("maxContext") or 0)
-        self.context_preview.configure(text=(f"上下文 ≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
-
-    def _refresh_max_preview(self):
-        cap = int(self.app.limits.get("maxOutput") or 0)
-        self.max_preview.configure(text=(f"输出 ≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
-
-    def _commit_limit(self, key, var, refresh):
-        if self._updating:
-            return
-        raw = var.get().strip()
-        try:
-            value = int(raw) if raw else 0
-        except ValueError:
-            var.set(self._limit_text(self.app.limits.get(key)))
-            return
-        value = max(0, min(value, 20_000_000))
-        desired = str(value) if value > 0 else ""
-        if var.get() != desired:
-            var.set(desired)
-        if value != int(self.app.limits.get(key) or 0):
-            limits = dict(self.app.limits)
-            limits[key] = value
-            self.app.limits = limits
-            self.app.handle_options_changed(refresh_models=True)
-        refresh()
-
-    def _commit_max_context(self, _event=None):
-        self._commit_limit("maxContext", self.max_context_var, self._refresh_context_preview)
-
-    def _commit_max_output(self, _event=None):
-        self._commit_limit("maxOutput", self.max_output_var, self._refresh_max_preview)
-
-    def _commit_mode(self, var, options, handler):
-        if self._updating:
-            return
-        code = next((c for text, c in options if text == var.get()), options[0][1])
-        handler(code)
-
-    def _commit_reasoning(self, code):
-        if self.app.reasoning_mode != code:
-            self.app.reasoning_mode = code
-            self.app.save_ui_prefs()
-            self.app.handle_options_changed()
-
-    def _commit_vision(self, code):
-        if self.app.capability_modes.get("vision") != code:
-            self.app.capability_modes["vision"] = code
-            self.app.save_ui_prefs()
-            self.app.handle_options_changed()
-
-    def _commit_tools(self, code):
-        if self.app.capability_modes.get("tools") != code:
-            self.app.capability_modes["tools"] = code
-            self.app.save_ui_prefs()
-            self.app.handle_options_changed()
-
-    def _commit_target_key(self, tid, var, meta, labels):
-        if self._updating:
-            return
-        chosen = var.get()
-        mode = next((m for m in meta if labels.get(m, m) == chosen), meta[0] if meta else "literal")
-        opts = self.app.options_for(tid)
-        if opts.get("keyMode") != mode:
-            opts["keyMode"] = mode
-            self.app.handle_options_changed()
-
-    def _commit_target_path(self, tid, var):
-        if self._updating:
-            return
-        value = var.get().strip()
-        opts = self.app.options_for(tid)
-        if str(opts.get("configPath") or "") != value:
-            opts["configPath"] = value
-            self.app.handle_options_changed()
-
 
 class ModelDialog(BaseDialog):
     """Edit a model's capability overrides and run probes."""
 
     def __init__(self, app, connection, model):
-        super().__init__(app, "模型能力 · " + str(model.get("displayName") or model.get("id")), 700, 620)
+        super().__init__(app, "模型能力 · " + str(model.get("displayName") or model.get("id")), 700, 430)
         self.app = app
         self.connection = connection
         self.model = model
@@ -1179,28 +824,28 @@ class ModelDialog(BaseDialog):
         self.reasoning_var = tk.BooleanVar(value=model.get("reasoning") is True)
         self.tools_var = tk.BooleanVar(value=model.get("tools") is True)
 
-        root = tk.Frame(self.top, bg=BG)
-        root.pack(fill="both", expand=True, padx=px(18), pady=px(14))
+        root = ttk.Frame(self.top, style="TFrame", padding=(px(18), px(14)))
+        root.pack(fill="both", expand=True)
         root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
-        label(root, "模型能力", 14, TEXT, True).grid(row=0, column=0, sticky="w")
-        label(
-            root, f"{connection.get('label') or connection.get('id')} · {self.model_id}",
-            9, MUTED, wraplength=px(500),
+        ttk.Label(root, text="模型能力", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            root, text=f"{connection.get('label') or connection.get('id')} · {self.model_id}",
+            style="Subtitle.TLabel", wraplength=px(500),
         ).grid(row=1, column=0, sticky="w", pady=(px(4), px(8)))
 
-        body = card(root, padx=14, pady=12)
+        body = card(root)
         body.grid(row=2, column=0, sticky="nsew")
-        inner = tk.Frame(body, bg=CARD)
-        inner.pack(fill="both", expand=True)
+        inner = ttk.Frame(body, style="Card.TFrame")
+        inner.pack(fill="both", expand=True, padx=px(14), pady=px(12))
         inner.grid_columnconfigure(0, weight=1, uniform="mf")
         inner.grid_columnconfigure(1, weight=1, uniform="mf")
         inner.grid_columnconfigure(2, weight=1, uniform="mf")
 
         def field(col, title, var, width=16):
-            box = tk.Frame(inner, bg=CARD)
+            box = ttk.Frame(inner, style="Card.TFrame")
             box.grid(row=0, column=col, sticky="ew", padx=(0, px(10) if col < 2 else 0))
-            label(box, title, 8, MUTED, True, bg=CARD).pack(anchor="w")
+            ttk.Label(box, text=title, style="CardMuted.TLabel").pack(anchor="w")
             widget = entry(box, var, width=width)
             widget.pack(fill="x", pady=(px(3), 0))
             return widget
@@ -1209,21 +854,25 @@ class ModelDialog(BaseDialog):
         field(1, "上下文 tokens", self.context_var)
         field(2, "最大输出", self.output_var)
 
-        caps = tk.Frame(inner, bg=CARD)
+        caps = ttk.Frame(inner, style="Card.TFrame")
         caps.grid(row=1, column=0, columnspan=3, sticky="w", pady=(px(10), px(4)))
-        label(caps, "能力", 8, MUTED, True, bg=CARD).pack(anchor="w")
-        cap_row = tk.Frame(caps, bg=CARD)
+        ttk.Label(caps, text="能力", style="CardMuted.TLabel").pack(anchor="w")
+        cap_row = ttk.Frame(caps, style="Card.TFrame")
         cap_row.pack(anchor="w", pady=(px(3), 0))
         for text, var in (("图片输入", self.vision_var), ("推理", self.reasoning_var), ("工具调用", self.tools_var)):
-            tk.Checkbutton(
-                cap_row, text=text, variable=var, font=font(9), bg=CARD,
-                activebackground=CARD, selectcolor=CARD, highlightthickness=0, bd=0,
-            ).pack(side="left", padx=(0, px(12)))
+            ttk.Checkbutton(cap_row, text=text, variable=var, style="Card.TCheckbutton").pack(
+                side="left", padx=(0, px(12))
+            )
 
+        row_idx = 2
         warnings = model.get("warnings") or []
         if warnings:
-            label(inner, "⚠ " + "；".join(str(w) for w in warnings), 8, WARNING, bg=CARD,
-                  wraplength=px(500)).grid(row=2, column=0, columnspan=3, sticky="w", pady=(px(8), 0))
+            tk.Label(
+                inner, text="⚠ " + "；".join(str(w) for w in warnings), font=font(8), bg=CARD, fg=WARNING,
+                anchor="w", justify="left", wraplength=px(540),
+            ).grid(row=row_idx, column=0, columnspan=3, sticky="w", pady=(px(8), 0))
+            row_idx += 1
+
         raw_ctx = model.get("contextWindow")
         try:
             ctx_val_int = int(raw_ctx) if raw_ctx is not None else None
@@ -1261,30 +910,30 @@ class ModelDialog(BaseDialog):
             cut_notes.append(f"输出按上限 {format_tokens(cap)} 截断")
         if cut_notes:
             notes += "（" + "；".join(cut_notes) + "）"
-        label(inner, notes, 8, FAINT, bg=CARD, wraplength=px(500)).grid(
-            row=3, column=0, columnspan=3, sticky="w", pady=(px(6), 0)
+        ttk.Label(inner, text=notes, style="CardFaint.TLabel", wraplength=px(540)).grid(
+            row=row_idx, column=0, columnspan=3, sticky="w", pady=(px(8), 0)
         )
-        label(
-            inner, "测试会向提供商发送一次最小请求，可能产生少量费用。", 8, FAINT, bg=CARD,
-        ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(px(2), 0))
 
         self.result_label = tk.Label(
-            inner, text="", font=font(8), bg=CARD, fg=MUTED, anchor="w", justify="left", wraplength=px(500),
+            inner, text="", font=font(9), bg=CARD, fg=MUTED, anchor="w", justify="left", wraplength=px(540),
         )
-        self.result_label.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(px(6), 0))
+        self.result_label.grid(row=row_idx + 1, column=0, columnspan=3, sticky="ew", pady=(px(8), 0))
 
         footer = tk.Frame(root, bg=BG)
         footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
+        self.save_btn = primary_button(footer, "保存修改", self._save)
+        self.save_btn.pack(side="right")
+        self.reset_btn = secondary_button(footer, "恢复自动", self._reset)
+        self.reset_btn.pack(side="right", padx=(0, px(6)))
         self.close_btn = secondary_button(footer, "关闭", self.close)
-        self.close_btn.pack(side="right")
+        self.close_btn.pack(side="right", padx=(0, px(6)))
         self.chat_btn = secondary_button(footer, "测试对话", lambda: self._probe("chat"))
         self.chat_btn.pack(side="left", padx=(0, px(6)))
         self.vision_btn = secondary_button(footer, "测试视觉", lambda: self._probe("vision"))
-        self.vision_btn.pack(side="left", padx=(0, px(6)))
-        self.reset_btn = secondary_button(footer, "恢复自动", self._reset)
-        self.reset_btn.pack(side="right", padx=(0, px(6)))
-        self.save_btn = primary_button(footer, "保存修改", self._save)
-        self.save_btn.pack(side="right", padx=(0, px(6)))
+        self.vision_btn.pack(side="left")
+        probe_tip = "发送一次最小测试请求，可能产生少量费用"
+        Tooltip(self.chat_btn, probe_tip)
+        Tooltip(self.vision_btn, probe_tip)
 
     def _set_busy(self, busy):
         self._busy = busy

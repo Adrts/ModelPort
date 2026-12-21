@@ -50,6 +50,19 @@ export function configPaths(home, env = process.env) {
   const zcodeConfig = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE?.trim()
     ? path.resolve(env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE.trim())
     : path.join(home, ".zcode", "v2", "provider_config.json");
+  // VS Code 的用户级 chatLanguageModels.json 位于各平台的应用配置目录下；
+  // 路径必须留在 ModelPort 的用户主目录内，APPDATA / XDG 指向主目录外时退回主目录下的默认位置。
+  const winAppData = env.APPDATA?.trim();
+  const vscodeUserDir =
+    process.platform === "win32"
+      ? path.join(
+          winAppData && isPathInside(winAppData, home) ? winAppData : path.join(home, "AppData", "Roaming"),
+          "Code",
+          "User",
+        )
+      : process.platform === "darwin"
+        ? path.join(home, "Library", "Application Support", "Code", "User")
+        : path.join(xdgConfig, "Code", "User");
   return {
     opencode: {
       dir: opencodeDir,
@@ -83,6 +96,10 @@ export function configPaths(home, env = process.env) {
       dir: dshProfileDir,
       patch: path.join(dshProfileDir, "cordis.patch.yml"),
       profiles: dshProfiles,
+    },
+    vscode: {
+      dir: vscodeUserDir,
+      config: path.join(vscodeUserDir, "chatLanguageModels.json"),
     },
   };
 }

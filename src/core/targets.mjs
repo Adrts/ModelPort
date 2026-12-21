@@ -100,6 +100,21 @@ export const TARGETS = {
     defaults: { enabled: true, keyMode: "env", configPath: "" },
     hint: "只改 profile 的 cordis.patch.yml 中 llm-pi-ai 的 providers；密钥通过 apiKeyEnv 引用。",
   },
+  vscode: {
+    id: "vscode",
+    name: "VS Code",
+    short: "VS Code",
+    mark: "VS",
+    description: "Visual Studio Code 的 BYOK 自定义端点配置（用户配置目录的 chatLanguageModels.json，三种协议都支持）。",
+    homepage: "https://code.visualstudio.com/docs/agent-customization/model-providers",
+    compatibleProtocols: PROTOCOL_VALUES,
+    cliNames: ["code"],
+    allowedBasenames: ["chatLanguageModels.json"],
+    keyModes: ["literal", "none"],
+    keyModeLabels: { ...KEY_MODE_LABELS, literal: "明文写入请求头" },
+    defaults: { enabled: true, keyMode: "literal", configPath: "" },
+    hint: "只替换 vendor 为 customendpoint 的自定义端点分组，保留其他提供商分组。",
+  },
 };
 
 export const TARGET_IDS = Object.keys(TARGETS);
