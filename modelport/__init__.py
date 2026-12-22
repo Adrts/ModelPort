@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "ModelPort"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 __version__ = APP_VERSION
 
 
