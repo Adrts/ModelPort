@@ -20,12 +20,21 @@ from modelport.core.modelport_config import (
     parse_config_text,
     read_config,
     state_from_config,
+    validate_headers,
     write_config,
 )
 from modelport.core.paths import platform_name, resolve_data_dir, resolve_home
 from modelport.core.planner import Planner
 from modelport.core.store import Store
-from modelport.core.util import UserError, js_trim, js_truthy, normalize_base_url, now_iso, slugify
+from modelport.core.util import (
+    UserError,
+    dedupe_slug,
+    js_trim,
+    js_truthy,
+    normalize_base_url,
+    now_iso,
+    slugify,
+)
 from modelport.core.vault import Vault
 
 RESERVED_PROVIDER_IDS = {
@@ -50,27 +59,7 @@ def _validate_provider_id(value, taken):
         provider_id = f"{provider_id}-custom"
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", provider_id):
         raise UserError("提供商标识只能包含小写字母、数字和连字符。")
-    candidate = provider_id
-    n = 2
-    while candidate in taken:
-        candidate = f"{provider_id}-{n}"
-        n += 1
-    return candidate
-
-
-def _validate_headers(input_value):
-    if input_value is None:
-        return {}
-    if not isinstance(input_value, dict):
-        raise UserError("自定义请求头必须是对象。")
-    out = {}
-    for key, value in input_value.items():
-        if not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", key):
-            raise UserError(f"非法请求头名称：{key}")
-        if not isinstance(value, str) or len(value) > 1000:
-            raise UserError(f"请求头 {key} 的值必须是字符串。")
-        out[key] = value
-    return out
+    return dedupe_slug(provider_id, taken)
 
 
 def _validate_key_env(value):
@@ -92,7 +81,7 @@ def _normalize_connection_input(body, is_create):
     base_url = normalize_base_url(body.get("baseUrl"))
     if not base_url:
         raise UserError("请填写提供商 Base URL。")
-    headers = _validate_headers(body.get("headers"))
+    headers = validate_headers(body.get("headers"))
     discover_path = js_trim(body.get("discoverPath")) if isinstance(body.get("discoverPath"), str) else ""
     if discover_path and not re.match(r"^https?://", discover_path, flags=re.IGNORECASE) and not discover_path.startswith("/"):
         raise UserError("发现路径必须以 / 开头，或是一个完整 URL。")
@@ -171,10 +160,19 @@ def create_core():
         if not old_id or not new_id or old_id == new_id:
             return
         move_vault_key(old_id, new_id)
-        selection = (store.get().get("preferences") or {}).get("selection")
+        state = store.get()
+        selection = (state.get("preferences") or {}).get("selection")
         if isinstance(selection, dict) and old_id in selection:
             selection[new_id] = selection[old_id]
             del selection[old_id]
+        ownership = state.get("headerOwnership")
+        if isinstance(ownership, dict):
+            for target_entries in ownership.values():
+                if not isinstance(target_entries, dict) or old_id not in target_entries:
+                    continue
+                if new_id not in target_entries:
+                    target_entries[new_id] = target_entries[old_id]
+                del target_entries[old_id]
 
     def apply_loaded_config(config, write=False):
         nonlocal config_meta
@@ -334,6 +332,8 @@ def create_core():
                     body.get("protocol") if body.get("protocol") is not None else connection.get("protocol")
                 )
                 input_data = _normalize_connection_input(merged, is_create=False)
+                if not input_data["label"]:
+                    raise UserError("请填写提供商名称。")
                 taken = {
                     c.get("providerId")
                     for c in store.get().get("connections") or []
@@ -349,6 +349,18 @@ def create_core():
                     or input_data["baseUrl"] != connection.get("baseUrl")
                     or input_data["discoverPath"] != connection.get("discoverPath")
                 )
+                api_key_action = None
+                if "apiKey" in body:
+                    api_key = body.get("apiKey")
+                    if api_key is None or api_key == "":
+                        api_key_action = ("delete", None)
+                    elif isinstance(api_key, str):
+                        trimmed_key = api_key.strip()
+                        if not trimmed_key:
+                            raise UserError("API Key 不能只包含空白字符；如需删除请传空字符串或 null。")
+                        api_key_action = ("set", trimmed_key)
+                    else:
+                        raise UserError("API Key 必须是字符串。")
                 new_id = provider_id
                 migrate_connection_id(connection.get("id"), new_id)
 
@@ -378,12 +390,12 @@ def create_core():
                             selection.pop(new_id, None)
 
                 store.mutate(mutate)
-                if "apiKey" in body:
-                    api_key = body.get("apiKey")
-                    if api_key is None or api_key == "":
+                if api_key_action:
+                    action, key_value = api_key_action
+                    if action == "delete":
                         vault.delete(new_id)
-                    elif isinstance(api_key, str):
-                        vault.set(new_id, api_key.strip())
+                    else:
+                        vault.set(new_id, key_value)
                 sync_config()
                 return {"status": 200, "payload": {"connection": serialize(store.connection(new_id))}}
 
@@ -393,6 +405,11 @@ def create_core():
                     selection = (state.get("preferences") or {}).get("selection")
                     if isinstance(selection, dict):
                         selection.pop(connection.get("id"), None)
+                    ownership = state.get("headerOwnership")
+                    if isinstance(ownership, dict):
+                        for target_entries in ownership.values():
+                            if isinstance(target_entries, dict):
+                                target_entries.pop(connection.get("id"), None)
 
                 store.mutate(mutate)
                 vault.delete(connection.get("id"))
@@ -513,6 +530,12 @@ def create_core():
 
         if method == "POST" and pathname == "/api/config/reload":
             loaded = read_config(data_dir)
+            if not loaded["exists"]:
+                raise UserError(
+                    f"内部配置不存在：{loaded['path']}。可在「内部配置」对话框中保存后重试。",
+                    code="config_missing",
+                    status=404,
+                )
             if loaded["error"]:
                 raise UserError(f"内部配置无法读取：{loaded['error']}", code="config_invalid")
             apply_loaded_config(loaded["config"])

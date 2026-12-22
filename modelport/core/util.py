@@ -317,8 +317,20 @@ def slugify(value, fallback: str = "provider") -> str:
     text = text.lower()
     text = re.sub(r"[^a-z0-9]+", "-", text, flags=re.ASCII)
     text = re.sub(r"^-+|-+$", "", text)
-    text = text[:48]
+    text = re.sub(r"-+$", "", text[:48])
     return text or fallback
+
+
+def dedupe_slug(base: str, taken) -> str:
+    """Return ``base`` or ``base-N`` that is not in ``taken``, never exceeding 48 chars."""
+    candidate = base
+    n = 2
+    while candidate in taken:
+        suffix = f"-{n}"
+        stem = base[: 48 - len(suffix)].rstrip("-") or "provider"
+        candidate = f"{stem}{suffix}"
+        n += 1
+    return candidate
 
 
 def key_hint(key) -> str:
@@ -544,7 +556,16 @@ def normalize_base_url(input_value) -> str:
     if not raw:
         return ""
     if not re.match(r"^https?://", raw, flags=re.IGNORECASE):
-        host = raw.split("/")[0].split(":")[0].lower()
+        authority_like = raw.split("/")[0]
+        if authority_like.startswith("["):
+            bracket_end = authority_like.find("]")
+            host = (
+                authority_like[: bracket_end + 1].lower()
+                if bracket_end != -1
+                else authority_like.lower()
+            )
+        else:
+            host = authority_like.split(":")[0].lower()
         local = (
             host in ("localhost", "0.0.0.0", "[::1]", "::1")
             or bool(re.match(r"^127\.", host))
@@ -590,6 +611,8 @@ def normalize_base_url(input_value) -> str:
         if len(port) > 5 or not port.isdigit():
             raise UserError(f"提供商地址不是合法 URL：{input_value}", code="invalid_url")
         port_num = int(port)
+        if port_num < 1 or port_num > 65535:
+            raise UserError(f"提供商地址不是合法 URL：{input_value}", code="invalid_url")
         if (scheme == "http" and port_num == 80) or (scheme == "https" and port_num == 443):
             port = ""
         else:

@@ -45,14 +45,14 @@ def make_headers(connection, api_key):
     custom = connection.get("headers")
     if isinstance(custom, dict):
         headers.update(custom)
+    lower_names = {str(name).lower() for name in headers}
     if connection.get("protocol") == "anthropic":
-        if api_key:
+        if api_key and "x-api-key" not in lower_names:
             headers["x-api-key"] = api_key
-        if not headers.get("anthropic-version"):
+        if "anthropic-version" not in lower_names:
             headers["anthropic-version"] = "2023-06-01"
-    elif api_key:
-        if not headers.get("authorization"):
-            headers["authorization"] = f"Bearer {api_key}"
+    elif api_key and "authorization" not in lower_names:
+        headers["authorization"] = f"Bearer {api_key}"
     return headers
 
 
@@ -100,7 +100,8 @@ def fetch_json(url, *, connection, api_key, method="GET", body=None, timeout_ms=
     headers = make_headers(connection, api_key)
     data = None
     if body is not None and js_truthy(body):
-        headers["content-type"] = "application/json"
+        if not any(str(name).lower() == "content-type" for name in headers):
+            headers["content-type"] = "application/json"
         data = js_json_dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, method=method)
     for name, value in headers.items():
