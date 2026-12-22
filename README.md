@@ -37,7 +37,7 @@ Windows 也可以双击 `start.cmd`，macOS / Linux 可以运行 `./start.sh`。
 
 点击左侧「＋ 添加提供商」或菜单「文件 → 添加提供商…」，填写名称、协议、Base URL 和 API Key。
 
-- Base URL 按服务商文档填写，ModelPort 不会自动补 `/v1`；Anthropic 协议填主机根路径或 `/anthropic` 前缀，不要以 `/v1` 结尾；
+- Base URL 按服务商文档填写；
 - API Key 留空表示无鉴权端点；
 - 点击「测试并获取模型」会保存并立即发现模型；点击「仅保存」则稍后再发现；
 - 「高级设置」可填写密钥环境变量名、自定义请求头和模型发现路径；
