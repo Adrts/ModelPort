@@ -6,7 +6,6 @@ from typing import Any
 
 from ..protocols import PROTOCOLS
 from ..util import (
-    ensure_openai_base,
     is_finite_number,
     js_round,
     js_str,
@@ -58,7 +57,7 @@ def merge_headers(existing_headers, current_headers, managed_names=None):
 def target_base_url(protocol, base_url):
     if protocol == "anthropic":
         return strip_version_suffix(base_url, ["v1"])
-    return ensure_openai_base(base_url)
+    return re.sub(r"/+$", "", js_str("" if base_url is None else base_url))
 
 
 def resolve_model_limits(model, limits=None):

@@ -60,7 +60,9 @@ class UtilTests(unittest.TestCase):
         )
         self.assertEqual(discovery_url("anthropic", "https://api.anthropic.com/v1", ""), "https://api.anthropic.com/v1/models")
         self.assertEqual(target_base_url("anthropic", "https://api.anthropic.com/v1"), "https://api.anthropic.com")
-        self.assertEqual(target_base_url("openai-chat", "https://api.example.com"), "https://api.example.com/v1")
+        self.assertEqual(target_base_url("openai-chat", "https://api.example.com"), "https://api.example.com")
+        self.assertEqual(target_base_url("openai-chat", "https://api.deepseek.com/"), "https://api.deepseek.com")
+        self.assertEqual(target_base_url("openai-chat", "https://api.deepseek.com/v1"), "https://api.deepseek.com/v1")
         self.assertEqual(strip_version_suffix("https://x/v1beta", ["v1beta", "v1"]), "https://x")
 
     def test_parse_jsonc_handles_comments_and_trailing_commas(self):
