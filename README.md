@@ -4,7 +4,7 @@
 
 ModelPort 是一个**完全在本机运行的桌面软件**。给它一组 **Base URL + API Key**，它会自动发现该服务可用的模型，并为 **OpenCode、MiMo Code、Pi、Oh My Pi、ZCode、DeepSeek Harness、VS Code** 生成可直接读取的配置。
 
-所有请求都直接从本机发往你填写的模型服务，不经过任何第三方服务器；密钥只保存在本机。桌面界面使用系统原生窗口（Python + Tkinter），不需要浏览器，也不需要安装任何 npm / pip 依赖。
+所有请求都直接从本机发往你填写的模型服务，不经过任何第三方服务器；密钥只保存在本机。整个项目为纯 Python 实现（Tkinter 桌面界面 + 本地后端），只用 Python 标准库，不需要浏览器，也不需要安装任何第三方依赖。
 
 ## 它解决什么问题
 
@@ -70,14 +70,14 @@ ModelPort 是一个**完全在本机运行的桌面软件**。给它一组 **Bas
 - **Windows**：获取 `ModelPort-portable-win-x64.zip`，解压到任意目录，双击 `ModelPort.exe`。
 - **Linux**：获取 `ModelPort-portable-linux-x64.tar.gz`，解压到任意目录，运行 `./ModelPort`。
 
-便携版已自带 Python/Tkinter 桌面运行时和 Node.js 后端运行时，目标电脑不需要安装 Python 或 Node.js。
+便携版已自带 Python/Tkinter 桌面运行时，目标电脑不需要安装 Python 或其他运行时。
 
 ### 方式二：从源码运行
 
-需要本机已有 **Node.js 20+** 和 **Python 3.10+（带 Tkinter，系统安装的 Python 默认自带）**：
+需要本机已有 **Python 3.10+（带 Tkinter，系统安装的 Python 默认自带）**：
 
 ```bash
-python src/frontend/modelport.py
+python -m modelport
 ```
 
 也可以使用启动脚本：
@@ -88,7 +88,7 @@ python src/frontend/modelport.py
 | `start.ps1` | Windows | `powershell -ExecutionPolicy Bypass -File start.ps1` |
 | `start.sh` | macOS / Linux | `./start.sh` 或 `sh start.sh` |
 
-启动后会打开原生桌面窗口。桌面界面会自动在后台启动本地 Node 后端，两者只通过本机进程管道通信，不监听端口、不发网络请求；关闭窗口时后端也会自动退出。
+启动后会打开原生桌面窗口。桌面界面直接在同一 Python 进程内加载本地后端，不监听端口、不发网络请求；关闭窗口即退出。
 
 ## 使用步骤
 
@@ -169,7 +169,6 @@ python src/frontend/modelport.py
 | 现象 | 处理 |
 | --- | --- |
 | 启动时提示找不到 Python | 源码运行需安装 Python 3.10+（带 Tkinter）；便携版已内嵌运行时，请确认解压完整。 |
-| 启动时提示找不到 Node.js | 源码运行需安装 Node.js 20+；便携版请确认 `runtime\node.exe`（Windows）或 `runtime/node`（Linux）与 `ModelPort` 可执行文件位于同一目录。 |
 | `HTTP 401/403` | API Key 错误或没有该模型的权限；确认 Key 没有多余空格。 |
 | `HTTP 404` | Base URL 多半多了或少了 `/v1`；改地址后重新发现。 |
 | 发现到 0 个模型 | 服务可能没有实现 `GET /models`；在高级设置里填「模型发现路径」，或换用支持模型列表的网关。也可以先「仅保存」，再通过「文件 → 内部配置」手动补充模型。 |
@@ -187,13 +186,13 @@ python src/frontend/modelport.py
 | VS Code 里看不到写入的模型 | 模型必须支持工具调用才会出现在 Agent 模型选择器中；可在 ModelPort 编辑能力或把「工具调用」设为开启。然后重新加载 VS Code 窗口；Copilot harness 下还需启用实验性设置 `chat.agentHost.byokModels.enabled`。使用 Insiders、便携版、自定义 profile 或远程环境时，请在目标的「自定义路径」里填写实际配置文件位置。 |
 | VS Code 模型 401，或在 Update API Key 后仍用旧密钥 | 明文模式把密钥写在模型级 `requestHeaders`，会覆盖 VS Code 密钥库里的 `apiKey`；请改选「不写密钥」重新应用，再在 VS Code 里用 Update API Key 设置密钥。 |
 | 恢复写坏的配置 | 菜单「文件 → 配置备份…」，选择历史备份后点「恢复所选」。恢复前会先把当前文件再备份一次。 |
-| 公司代理 | 设置 `HTTPS_PROXY`，并使用 Node 24+ 以 `NODE_USE_ENV_PROXY=1` 启动（从源码运行时由你的启动环境提供）。 |
+| 公司代理 | 设置 `HTTPS_PROXY` / `HTTP_PROXY` 环境变量后启动 ModelPort（Python 标准库会自动使用环境/系统代理）。 |
 
 ## 数据与隐私
 
 - 所有模型请求都从本机直接发往你填写的模型服务，不经过任何 ModelPort 第三方服务，也不联网查询模型目录。
 - API Key 保存在 `~/.modelport/credentials.json`（POSIX 系统下权限为 600），不会上传；内部配置和状态文件里不保存 Key。
-- 桌面界面只通过本机子进程管道与 Node 后端通信，不启动 HTTP 服务、不监听端口。
+- 桌面界面与本地后端在同一 Python 进程内直接调用，不启动 HTTP 服务、不监听端口。
 - 预览中的密钥会自动打码；「显示密钥」「导出完整配置」和备份文件可能包含真实密钥，请妥善保管 `~/.modelport`，不要粘贴到公开位置或提交到仓库。
 - 密钥写法按目标可选：明文写入、环境变量引用、不写。ZCode 只能明文写入；DSH 只写环境变量引用；VS Code 的明文写法写入模型级请求头。
 - 所有写入路径都限制在当前用户主目录内。
