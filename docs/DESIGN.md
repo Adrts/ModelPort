@@ -147,7 +147,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 
 ### 限制字段语义
 
-- `maxOutput` / `maxContext`：统一封顶，0 表示不限制。模型自身值更低时保留原值；未声明时按上限填入。`resolve_model_limits()` 还会把 `maxOutput` 压到不超过上下文的一半（至少 1024）。
+- `maxOutput` / `maxContext`：统一封顶，0 表示不限制。模型自身值更低时保留原值；未声明时按上限填入。发现模型与读取内部配置时还会把 `maxOutput` 压到不超过上下文的一半（至少 1024）；`resolve_model_limits()` 只应用这里配置的封顶。
 - `contextMode` / `contextIncludesOutput` 当前保留在配置中并透传，但现有适配器均把上下文写成输入 + 输出的总窗口，界面也不暴露这两个开关。
 
 ## 5. 核心流程

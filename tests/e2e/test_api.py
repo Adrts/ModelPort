@@ -2549,6 +2549,97 @@ class ApiTests(unittest.TestCase):
             {"x-manual": "keep-me", "x-keep": "two"},
         )
 
+    # 45
+    def test_045_apply_with_empty_target_ids_writes_nothing(self):
+        connection = self.create_connection(
+            {
+                "label": "Empty Target Filter",
+                "protocol": "openai-chat",
+                "baseUrl": f"{self.mock.url}/v1",
+                "apiKey": "test-key",
+            }
+        )
+        self.discover(connection)
+        status, plan_payload = self.plan(
+            {
+                "selections": [{"connectionId": connection["id"], "modelIds": ["mock-text-1"]}],
+                "targets": [
+                    {"id": "opencode", "enabled": True, "options": {"keyMode": "none"}},
+                    {"id": "pi", "enabled": True, "options": {"keyMode": "none"}},
+                ],
+            }
+        )
+        self.assertEqual(status, 200, json_text(plan_payload))
+        self.assertGreaterEqual(len(plan_payload["plan"]["files"]), 2)
+        status, applied = self.request(
+            "/api/apply",
+            method="POST",
+            body={"planId": plan_payload["plan"]["id"], "targetIds": [], "backup": False},
+        )
+        self.assertEqual(status, 200, json_text(applied))
+        self.assertEqual(applied["results"], [])
+
+    # 46
+    def test_046_reload_missing_config_returns_clear_error(self):
+        config_path = Path(self.data_dir) / "modelport.json"
+        saved = config_path.read_bytes()
+        try:
+            config_path.unlink()
+            status, payload = self.request("/api/config/reload", method="POST", body={})
+            self.assertEqual(status, 404, json_text(payload))
+            self.assertEqual(payload["error"]["code"], "config_missing")
+        finally:
+            config_path.write_bytes(saved)
+
+    # 47
+    def test_047_restore_rejects_backup_path_outside_data_dir(self):
+        outside = Path(self.temp_root) / "outside.txt"
+        outside.write_text("outside", encoding="utf-8")
+        target = Path(self.home) / ".config" / "opencode" / "opencode.json"
+        record = {
+            "id": "tampered-backup",
+            "originalPath": str(target),
+            "backupPath": str(outside),
+            "targetId": "opencode",
+            "targetName": "OpenCode",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "size": 7,
+        }
+        self.app["store"].mutate(lambda state: state["backups"].append(record))
+        try:
+            status, payload = self.request("/api/backups/tampered-backup/restore", method="POST", body={})
+            self.assertEqual(status, 403, json_text(payload))
+            self.assertEqual(payload["error"]["code"], "unsafe_path")
+        finally:
+            self.app["store"].mutate(
+                lambda state: state.__setitem__(
+                    "backups", [item for item in state["backups"] if item.get("id") != "tampered-backup"]
+                )
+            )
+
+    # 48
+    def test_048_patch_rejects_blank_api_key_and_empty_label(self):
+        connection = self.create_connection(
+            {
+                "label": "Patch Validation",
+                "protocol": "openai-chat",
+                "baseUrl": f"{self.mock.url}/v1",
+                "apiKey": "test-key",
+            }
+        )
+        status, payload = self.request(
+            f"/api/connections/{connection['id']}", method="PATCH", body={"apiKey": "   "}
+        )
+        self.assertEqual(status, 400, json_text(payload))
+        status, payload = self.request(
+            f"/api/connections/{connection['id']}", method="PATCH", body={"label": ""}
+        )
+        self.assertEqual(status, 400, json_text(payload))
+        status, state = self.request("/api/state")
+        saved = find_item(state["connections"], "id", connection["id"])
+        self.assertEqual(saved["hasKey"], True)
+        self.assertEqual(saved["label"], "Patch Validation")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

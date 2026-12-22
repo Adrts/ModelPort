@@ -524,7 +524,9 @@ class Planner:
                 )
         allowed_targets = set(target_ids) if target_ids is not None else None
         selected_files = [
-            file for file in plan["files"] if not allowed_targets or file["targetId"] in allowed_targets
+            file
+            for file in plan["files"]
+            if allowed_targets is None or file["targetId"] in allowed_targets
         ]
         for file in selected_files:
             try:
@@ -639,7 +641,12 @@ class Planner:
             raise UserError("备份不存在。", code="unknown_backup", status=404)
         if not is_path_inside(record.get("originalPath") or "", self.home):
             raise UserError("备份目标不在用户目录内，已拒绝恢复。", code="unsafe_path", status=403)
-        content = read_text(record["backupPath"])
+        backup_path = record.get("backupPath") or ""
+        if not is_path_inside(backup_path, os.path.join(self.data_dir, "backups")):
+            raise UserError("备份文件路径不在数据目录内，已拒绝恢复。", code="unsafe_path", status=403)
+        if not os.path.isfile(backup_path):
+            raise UserError("备份文件不存在或已被删除。", code="unknown_backup", status=404)
+        content = read_text(backup_path)
         safety = None
         if os.path.exists(record["originalPath"]):
             file = {

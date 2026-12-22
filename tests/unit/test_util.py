@@ -14,16 +14,19 @@ from modelport.core.adapters.shared import merge_headers, resolve_model_limits, 
 from modelport.core.cap_badges import capability_badges
 from modelport.core.capability_modes import apply_capability_modes, normalize_capability_modes
 from modelport.core.diff import unified_diff
+from modelport.core.discovery import make_headers
 from modelport.core.heuristics import is_chat_model, pretty_model_name
-from modelport.core.modelport_config import normalize_limits, state_from_config
+from modelport.core.modelport_config import normalize_config, normalize_limits, state_from_config
 from modelport.core.paths import config_paths
 from modelport.core.reasoning_mode import apply_reasoning_mode, normalize_reasoning_mode
 from modelport.core.util import (
     UserError,
+    dedupe_slug,
     discovery_url,
     mask_secret_text,
     normalize_base_url,
     parse_jsonc,
+    slugify,
     strip_version_suffix,
 )
 from modelport.core.yaml import parse_yaml, stringify_yaml
@@ -50,6 +53,91 @@ class UtilTests(unittest.TestCase):
         self.assertEqual(normalize_base_url("localhost:11434/v1"), "http://localhost:11434/v1")
         self.assertEqual(normalize_base_url("https://api.example.com/v1/chat/completions"), "https://api.example.com/v1")
         self.assertEqual(normalize_base_url("https://api.example.com/v1/models"), "https://api.example.com/v1")
+        self.assertEqual(normalize_base_url("[::1]:8080/v1"), "http://[::1]:8080/v1")
+        self.assertEqual(normalize_base_url("127.0.0.1:11434"), "http://127.0.0.1:11434")
+        with self.assertRaises(UserError):
+            normalize_base_url("localhost:99999/v1")
+
+    def test_slugify_and_dedupe_never_exceed_provider_id_limit(self):
+        base = slugify("a" * 60)
+        self.assertEqual(len(base), 48)
+        self.assertFalse(base.endswith("-"))
+        self.assertEqual(slugify("a" * 47 + " b"), "a" * 47)
+        second = dedupe_slug(base, {base})
+        self.assertLessEqual(len(second), 48)
+        self.assertNotEqual(second, base)
+        self.assertFalse(second.endswith("-"))
+
+    def test_normalize_config_dedupes_long_provider_ids_within_limit(self):
+        raw = {
+            "version": 2,
+            "providers": [
+                {"id": "a" * 48, "protocol": "openai-chat", "baseUrl": "https://x.test/v1", "models": []},
+                {"id": "a" * 48, "protocol": "openai-chat", "baseUrl": "https://x.test/v1", "models": []},
+            ],
+        }
+        ids = [provider["id"] for provider in normalize_config(raw)["config"]["providers"]]
+        self.assertEqual(len(ids), 2)
+        self.assertNotEqual(ids[0], ids[1])
+        self.assertTrue(all(len(provider_id) <= 48 for provider_id in ids))
+
+    def test_normalize_config_rejects_invalid_header_names_and_control_chars(self):
+        def raw(headers):
+            return {
+                "version": 2,
+                "providers": [
+                    {
+                        "id": "p",
+                        "protocol": "openai-chat",
+                        "baseUrl": "https://x.test/v1",
+                        "headers": headers,
+                    }
+                ],
+            }
+
+        with self.assertRaises(UserError):
+            normalize_config(raw({"Bad Header": "x"}))
+        with self.assertRaises(UserError):
+            normalize_config(raw({"X-Ok": "line1\nline2"}))
+        normalized = normalize_config(raw({"X-Ok": "value"}))
+        self.assertEqual(normalized["config"]["providers"][0]["headers"], {"X-Ok": "value"})
+
+    def test_store_rejects_non_object_state_and_drops_invalid_entries(self):
+        import json
+        import tempfile
+
+        from modelport.core.store import Store
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text("[]", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "状态文件"):
+                Store(directory).load()
+            path.write_text(
+                json.dumps({"connections": ["oops", {"id": "p1"}], "backups": ["bad", {"id": "b1"}]}),
+                encoding="utf-8",
+            )
+            state = Store(directory).load().get()
+            self.assertEqual([item.get("id") for item in state["connections"]], ["p1"])
+            self.assertEqual([item.get("id") for item in state["backups"]], ["b1"])
+
+    def test_make_headers_respects_custom_header_case(self):
+        headers = make_headers(
+            {"protocol": "openai-chat", "headers": {"Authorization": "Bearer custom"}},
+            "real-key",
+        )
+        self.assertEqual([name.lower() for name in headers].count("authorization"), 1)
+        self.assertEqual(headers["Authorization"], "Bearer custom")
+        anthropic = make_headers(
+            {
+                "protocol": "anthropic",
+                "headers": {"Anthropic-Version": "2024-01-01", "X-Api-Key": "custom"},
+            },
+            "real-key",
+        )
+        self.assertEqual([name.lower() for name in anthropic].count("anthropic-version"), 1)
+        self.assertEqual(anthropic["Anthropic-Version"], "2024-01-01")
+        self.assertEqual(anthropic["X-Api-Key"], "custom")
 
     def test_discovery_url_and_target_base(self):
         self.assertEqual(discovery_url("openai-chat", "https://api.openai.com/v1", ""), "https://api.openai.com/v1/models")
@@ -209,6 +297,30 @@ class UtilTests(unittest.TestCase):
         self.assertRegex(result, r"reasoningEfforts:")
         self.assertNotRegex(result, r"providers:\n\s*newprov:\n\s*existing:")
 
+    def test_update_dsh_providers_keeps_config_under_llm_pi_ai_when_blank_line_precedes_next_entry(self):
+        original = """- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+
+- id: other
+  name: other-plugin
+"""
+        result = update_dsh_providers(
+            original,
+            [
+                {
+                    "id": "p1",
+                    "displayName": "P1",
+                    "api": "openai-completions",
+                    "baseURL": "https://p1/v1",
+                    "models": [],
+                }
+            ],
+        )
+        parsed = parse_yaml(result)["value"]
+        self.assertEqual(parsed[0]["id"], "llm-pi-ai")
+        self.assertIn("config", parsed[0])
+        self.assertEqual(parsed[1], {"id": "other", "name": "other-plugin"})
+
     def test_update_dsh_providers_appends_entry_when_missing(self):
         original = """- id: ui-theme
   name: "@deepseek-ai/dsh-client-ui-theme"
@@ -310,6 +422,7 @@ class UtilTests(unittest.TestCase):
         self.assertEqual(yaml_scalar("Model: Pro"), '"Model: Pro"')
         self.assertEqual(yaml_scalar("true"), '"true"')
         self.assertEqual(yaml_scalar(128000), "128000")
+        self.assertEqual(yaml_scalar("@cf/meta/llama"), '"@cf/meta/llama"')
 
     def test_mask_secret_text_hides_keys_in_json_and_toml(self):
         masked = mask_secret_text(

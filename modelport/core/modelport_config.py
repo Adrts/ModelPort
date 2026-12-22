@@ -11,6 +11,7 @@ from .targets import PROTOCOL_VALUES, default_agent_options
 from .util import (
     UserError,
     clamp_int,
+    dedupe_slug,
     is_finite_number,
     js_json_dumps,
     js_number,
@@ -39,6 +40,25 @@ DEFAULT_LIMITS = {
 }
 
 _MAX_LIMIT_TOKENS = 20_000_000
+_HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+
+def validate_headers(input_value, label=""):
+    """Validate custom HTTP headers; shared by the API and internal-config paths."""
+    if input_value is None:
+        return {}
+    if not isinstance(input_value, dict):
+        raise UserError(f"{label}自定义请求头必须是对象。")
+    out = {}
+    for key, value in input_value.items():
+        if not isinstance(key, str) or not _HEADER_NAME.fullmatch(key):
+            raise UserError(f"{label}非法请求头名称：{key}")
+        if not isinstance(value, str) or len(value) > 1000:
+            raise UserError(f"{label}请求头 {key} 的值必须是字符串。")
+        if re.search(r"[\r\n\x00]", value):
+            raise UserError(f"{label}请求头 {key} 的值不能包含换行或空字符。")
+        out[key] = value
+    return out
 
 
 def normalize_limits(input_value=None, warnings=None):
@@ -174,12 +194,10 @@ def _normalize_provider(raw, used_ids, warnings):
     provider_id = slugify(requested_id, "provider")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", provider_id):
         raise UserError(f"提供商 id 不合法：{requested_id}")
-    if provider_id in used_ids:
-        n = 2
-        while f"{provider_id}-{n}" in used_ids:
-            n += 1
-        warnings.append(f"提供商 id {provider_id} 重复，已重命名为 {provider_id}-{n}。")
-        provider_id = f"{provider_id}-{n}"
+    deduped_id = dedupe_slug(provider_id, used_ids)
+    if deduped_id != provider_id:
+        warnings.append(f"提供商 id {provider_id} 重复，已重命名为 {deduped_id}。")
+        provider_id = deduped_id
     used_ids.add(provider_id)
     raw_name = raw.get("name") if raw.get("name") is not None else raw.get("label")
     if raw_name is None:
@@ -196,15 +214,7 @@ def _normalize_provider(raw, used_ids, warnings):
     api_key_env = js_trim(raw.get("apiKeyEnv") if raw.get("apiKeyEnv") is not None else "")
     if api_key_env and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
         raise UserError(f"提供商 {provider_id} 的 apiKeyEnv 不合法。")
-    headers = {}
-    raw_headers = raw.get("headers")
-    if raw_headers is not None:
-        if not isinstance(raw_headers, dict):
-            raise UserError(f"提供商 {provider_id} 的 headers 必须是对象。")
-        for key, value in raw_headers.items():
-            if not isinstance(value, str):
-                raise UserError(f"提供商 {provider_id} 的请求头 {key} 必须是字符串。")
-            headers[key] = value
+    headers = validate_headers(raw.get("headers"), f"提供商 {provider_id} 的")
     models = []
     seen_models = set()
     raw_models = raw.get("models")

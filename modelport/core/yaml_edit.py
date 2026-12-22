@@ -28,7 +28,7 @@ def yaml_scalar(value) -> str:
         return '""'
     reserved = re.fullmatch(r"(?:true|false|null|yes|no|on|off|~)", text, flags=re.IGNORECASE)
     numeric = re.fullmatch(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?", text, flags=re.IGNORECASE | re.ASCII)
-    if not reserved and not numeric and re.fullmatch(r"[A-Za-z0-9_./:@+-]+", text):
+    if not reserved and not numeric and not text.startswith("@") and re.fullmatch(r"[A-Za-z0-9_./:@+-]+", text):
         return text
     return js_json_string(text)
 
@@ -142,8 +142,9 @@ def update_dsh_providers(text, providers) -> str:
         base = entry["end"]
         while base > entry["start"] and lines[base - 1].strip() == "":
             lines.pop(base - 1)
+            base -= 1
         insert = ["  config:", *_render_providers(provider_map, 4)]
-        lines[entry["end"] : entry["end"]] = insert
+        lines[base:base] = insert
         return _finish(lines)
     if config["inline"]:
         raise ValueError("DSH 的 config 使用了内联写法（包括 config: {}），暂不支持自动修改；请改为块状写法后重试。")

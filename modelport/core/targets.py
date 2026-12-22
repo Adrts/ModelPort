@@ -94,7 +94,7 @@ TARGETS = {
         "keyModes": ["literal", "none"],
         "keyModeLabels": _labels(),
         "defaults": {"enabled": True, "keyMode": "literal", "configPath": ""},
-        "hint": "只新增/更新选中的提供商及其模型 ID，不改默认模型，也不删除已有条目（含官方 zai/bigmodel）。",
+        "hint": "只新增/更新选中的提供商及其模型 ID，不改默认模型；未选中的自定义提供商规则会被移除，官方 builtin/account 条目保留。",
     },
     "dsh": {
         "id": "dsh",

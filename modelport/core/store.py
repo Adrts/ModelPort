@@ -39,12 +39,24 @@ class Store:
         try:
             raw = read_text(self.path)
             parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError("状态文件根节点必须是 JSON 对象")
             base = empty_state()
             state = dict(base)
             for key, value in parsed.items():
                 state[key] = value
-            state["connections"] = parsed.get("connections") if isinstance(parsed.get("connections"), list) else []
-            state["backups"] = parsed.get("backups") if isinstance(parsed.get("backups"), list) else []
+            connections = parsed.get("connections")
+            state["connections"] = (
+                [item for item in connections if isinstance(item, dict)]
+                if isinstance(connections, list)
+                else []
+            )
+            backups = parsed.get("backups")
+            state["backups"] = (
+                [item for item in backups if isinstance(item, dict)]
+                if isinstance(backups, list)
+                else []
+            )
             prefs = {
                 "selection": {},
                 "agents": {},
