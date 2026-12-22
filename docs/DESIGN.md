@@ -8,62 +8,55 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 
 核心设计约束：
 
-- **零运行时第三方依赖**：Node.js 后端只用标准库（`node:fs`、`node:http` 仅用于测试 mock、`readline` 等）；Python 界面只用标准库 + Tkinter。
-- **纯本地**：桌面界面不监听端口，不提供 HTTP 服务；前后端通过子进程 stdio 通信。模型请求由本机直接发往用户填写的服务地址。
+- **纯 Python、零第三方运行时依赖**：桌面界面与后端均使用 Python 标准库（Tkinter 仅用于界面），不需要 Node.js 或任何 pip 包。
+- **纯本地**：不监听端口，不提供 HTTP 服务；前端在同一 Python 进程内直接调用后端 `dispatch()`。模型请求由本机直接发往用户填写的服务地址。
 - **能力不臆测**：模型元数据只采用提供商响应里声明的字段，缺失保持空值，不按模型名猜测。
 - **写入可回滚**：写前生成差异预览，默认备份原文件，支持从备份恢复。
 - **路径受限**：所有配置写入路径必须在用户主目录（或 `AMC_HOME`）内，并限定允许的文件名。
+- **输出与旧 Node 后端逐字节一致**：JSON 序列化、YAML 序列化、数字/换行/键顺序等细节都按原实现语义复刻，由基准配置对比与自动化测试保证。
 
 ## 2. 总体架构
 
 ```
-┌──────────────────────────────┐
-│ 桌面界面 (Python + Tkinter)   │
-│ src/frontend/modelport.py    │
-│  app.py / page_*.py / dialogs │
-│  backend.py (Backend/ApiClient)│
-└──────────────┬───────────────┘
-               │ stdin/stdout：按行 JSON，按 id 多路复用
-┌──────────────▼───────────────┐
-│ 本地 Node 后端                │
-│ src/cli.mjs --backend        │
-│  server/rpc.mjs  传输层       │
-│  server/app.mjs  核心分发     │
-│  core/*          领域逻辑     │
-│  core/adapters/* 各助手导出   │
-└──────────────┬───────────────┘
-               │ 直接读写文件 / fetch
-     ┌─────────┴─────────┐
-     ▼                   ▼
- ~/.modelport/      各助手用户配置
- (state/config/key) (opencode.json 等)
+┌────────────────────────────────────────┐
+│ 桌面界面 (Python + Tkinter)             │
+│ modelport/ui/main.py  (`python -m modelport`) │
+│  app.py / page_*.py / dialogs.py       │
+│  backend.py (Backend / ApiClient)      │
+└────────────────┬───────────────────────┘
+                 │ 同进程方法调用：get/post/put/patch/delete
+┌────────────────▼───────────────────────┐
+│ 本地 Python 后端                        │
+│ modelport/api.py           create_core() │
+│  dispatch(method, pathname, body)      │
+│ modelport/core/*        领域逻辑        │
+│ modelport/core/adapters/* 各助手导出    │
+└────────────────┬───────────────────────┘
+                 │ 直接读写文件 / urllib 请求
+     ┌───────────┴───────────┐
+     ▼                       ▼
+ ~/.modelport/         各助手用户配置
+ (state/config/key)    (opencode.json 等)
 ```
 
 ### 启动流程
 
-1. 启动脚本或 `python src/frontend/modelport.py` 启动 Tk 窗口（`modelport.py`）。
-2. `backend.Backend.start()` 定位 `runtime/node(.exe)` 或 `PATH` 中的 `node`，以 `node src/cli.mjs --backend` 启动子进程；Windows 使用 `CREATE_NO_WINDOW`。
-3. 后端输出 `{"type":"ready","protocol":1,"transport":"stdio","pid":...}`，前端等待就绪后构造 `MainApp`。
+1. 启动脚本或 `python -m modelport`（`modelport/__main__.py` → `modelport/ui/main.py`）启动 Tk 窗口。
+2. `modelport.ui.backend.Backend.start()` 直接导入 `modelport.api.create_core()` 并在当前进程创建核心对象；不启动子进程。
+3. `Backend` 返回 `info = {"type":"ready","protocol":1,"transport":"in-process"}`，前端构造 `MainApp`。
 4. `MainApp.initial_load()` 调 `GET /api/state` 获取提供商、目标、偏好、协议与备份摘要。
-5. 关闭主窗口时前端关闭子进程 stdin，后端读循环结束并退出。
+5. 关闭主窗口时前端调用 `backend.close()`（仅标记关闭），窗口销毁即退出。
 
-### stdio 传输协议（`src/server/rpc.mjs`）
+### 请求分发（`modelport/api.py`）
 
-请求：`{"id":1,"method":"GET","path":"/api/state","body":{}}`
-
-成功响应：`{"id":1,"ok":true,"status":200,"body":{...}}`
-
-错误响应：`{"id":1,"ok":false,"status":400,"error":{"message":"...","code":"...","details":{...}}}`
-
-- `body` 省略时按 `{}` 处理；`id` 由前端单调递增，后端按 `id` 回填。
-- 特殊消息 `{"type":"shutdown"}` 让后端退出。
-- 异步请求互不阻塞：慢操作（发现、探测、预览、写入）在线程中发起，响应通过队列回到 Tk 主线程。
-- 后端把 `console.log` 重定向到 stderr，stdout 只承载协议帧；超过 1.5 秒的请求记录 `[slow]` 日志。
-- 可手动调试：`node src/cli.mjs --backend`，先读一行 `ready` 再写请求行。
+- `dispatch(method, pathname, body)` 返回 `{"status": int, "payload": ...}`，业务错误抛出 `modelport.core.util.UserError`（带 `status`、`code`、`details`）。
+- 路由风格沿用原来的逻辑 HTTP 接口（`/api/state`、`/api/plan` 等），便于测试与前端复用。
+- `modelport/ui/backend.py` 的 `ApiClient` 捕获 `UserError` 转成 `ApiError(message, status)`；未知异常打印堆栈并返回 500「服务器内部错误」。
+- 网络发现/探测在工作线程中同步执行，不阻塞 Tk 主线程；`Store.mutate`、`Vault`、`Planner.plans` 与内部配置同步均有锁保护。
+- 所有文件写入使用二进制安全的原子写入（临时文件 + `os.replace`，Windows 回退直接覆盖），强制 LF 换行，不随平台转换为 CRLF。
 
 ### 前端线程模型
 
-- `ApiClient` 在后台线程读取 stdout，按请求 id 唤醒等待中的 `threading.Event`；全局 `_write_lock` 串行化写入。
 - `MainApp.run_async(work, on_ok, on_err)` 启动 daemon 线程执行业务 API 调用，再用 `root.after(0, ...)` 回到 UI 线程更新控件。
 - 偏好持久化（`PUT /api/preferences`）有防抖（默认 350ms）和进行中合并机制，状态栏显示「保存中… / 已同步 / 保存失败」。
 
@@ -71,36 +64,39 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 
 | 路径 | 作用 |
 | --- | --- |
-| `src/frontend/modelport.py` | 桌面入口：DPI 感知、加载窗口、启动后端、进入 `MainApp` |
-| `src/frontend/backend.py` | 定位运行时与 `src/cli.mjs`，启动子进程，实现 `ApiClient` 多路复用 |
-| `src/frontend/app.py` | 主窗口：三页签 Notebook、侧栏、菜单、状态栏、全局状态与异步刷新 |
-| `src/frontend/page_models.py` | 「1 模型选择」：提供商卡片、搜索/筛选/排序、Treeview 模型表、详情条 |
-| `src/frontend/page_targets.py` | 「2 导出目标」：导出限制卡片、目标清单（启用/密钥写法/自定义路径） |
-| `src/frontend/page_review.py` | 「3 预览与应用」：文件列表、差异/完整视图、复制/显示密钥/导出、应用栏 |
-| `src/frontend/dialogs.py` | 内部配置、配置备份、密钥查看、提示与说明、关于、提供商编辑、模型能力 |
-| `src/frontend/theme.py` | 调色板、DPI 缩放（`init_scale`/`px`）、ttk 样式、自绘复选框图标、Tooltip |
-| `src/frontend/util.py` | token/时间/大小格式化、剪贴板 |
-| `src/cli.mjs` | CLI 入口，仅 `--backend` 或 `AMC_BACKEND=1` 时启动 stdio 服务 |
-| `src/server/rpc.mjs` | stdio JSON 行传输与错误包装 |
-| `src/server/app.mjs` | `createCore()`：加载状态、内部配置同步、`dispatch()` 路由 |
-| `src/core/discovery.mjs` | 模型发现（OpenAI / Anthropic）、归一化、最小探测请求 |
-| `src/core/enrich.mjs` | 模型能力补全、统一值检测（`detectUniform`）、覆盖项校验与应用 |
-| `src/core/heuristics.mjs` | 对话模型判断、显示名美化 |
-| `src/core/modelport-config.mjs` | 内部配置 v2 的归一化、状态双向转换、读写 |
-| `src/core/planner.mjs` | 目标汇总、生成计划、预览差异、预检、应用、备份/恢复 |
-| `src/core/adapters/` | 7 个目标适配器与共享工具（`shared.mjs`）、注册表（`index.mjs`） |
-| `src/core/targets.mjs` | 目标元数据单一来源（协议兼容、密钥模式、允许文件名） |
-| `src/core/paths.mjs` | 各助手默认配置路径、环境变量覆盖、路径安全校验 |
-| `src/core/store.mjs` | `state.json` 读写与串行化变更队列 |
-| `src/core/vault.mjs` | `credentials.json` 密钥仓库（mode 0600） |
-| `src/core/diff.mjs` | LCS 行级差异（大文件退化为整体替换，避免内存爆炸） |
-| `src/core/yaml.mjs` | OMP 用的 YAML 子集解析/序列化（拒绝锚点/别名/标签） |
-| `src/core/yaml-edit.mjs` | DSH `cordis.patch.yml` 的局部块编辑，保留其他行 |
-| `src/core/capability-modes.mjs` / `reasoning-mode.mjs` | 导出期的能力/推理三态覆盖 |
-| `src/resources/modelport.schema.json` | 内部配置 JSON Schema（draft 2020-12） |
-| `build.ps1` / `build.sh` | Windows / Linux x64 便携版打包脚本 |
+| `modelport/__init__.py` | 包元数据（`APP_NAME`、`APP_VERSION`）与 `resource_path()` 资源定位 |
+| `modelport/__main__.py` | 模块入口：支持 `python -m modelport` |
+| `modelport/ui/main.py` | 桌面入口：DPI 感知、加载窗口、启动后端、进入 `MainApp` |
+| `modelport/ui/backend.py` | 加载进程内 Python 后端并实现 `ApiClient` 门面 |
+| `modelport/ui/app.py` | 主窗口：三页签 Notebook、侧栏、菜单、状态栏、全局状态与异步刷新 |
+| `modelport/ui/page_models.py` | 「1 模型选择」：提供商卡片、搜索/筛选/排序、Treeview 模型表、详情条 |
+| `modelport/ui/page_targets.py` | 「2 导出目标」：导出限制卡片、目标清单（启用/密钥写法/自定义路径） |
+| `modelport/ui/page_review.py` | 「3 预览与应用」：文件列表、差异/完整视图、复制/显示密钥/导出、应用栏 |
+| `modelport/ui/dialogs.py` | 内部配置、配置备份、密钥查看、提示与说明、关于、提供商编辑、模型能力 |
+| `modelport/ui/theme.py` | 调色板、DPI 缩放（`init_scale`/`px`）、ttk 样式、自绘复选框图标、Tooltip |
+| `modelport/ui/util.py` | token/时间/大小格式化、剪贴板 |
+| `modelport/api.py` | 应用 API 层：`create_core()` 加载状态与内部配置同步，`dispatch()` 路由 |
+| `modelport/core/util.py` | JS 兼容语义工具（JSON/YAML 输出、数字/字符串/换行、原子写、密钥打码等）与 `UserError` |
+| `modelport/core/protocols.py` | 三种协议元数据（Chat / Responses / Anthropic） |
+| `modelport/core/discovery.py` | 模型发现（OpenAI / Anthropic）、归一化、最小探测请求 |
+| `modelport/core/enrich.py` | 模型能力补全、统一值检测（`detect_uniform`）、覆盖项校验与应用 |
+| `modelport/core/heuristics.py` | 对话模型判断、显示名美化 |
+| `modelport/core/modelport_config.py` | 内部配置 v2 的归一化、状态双向转换、读写 |
+| `modelport/core/planner.py` | 目标汇总、生成计划、预览差异、预检、应用、备份/恢复 |
+| `modelport/core/adapters/` | 7 个目标适配器、共享工具（`shared.py`）、注册表（`__init__.py`） |
+| `modelport/core/targets.py` | 目标元数据单一来源（协议兼容、密钥模式、允许文件名） |
+| `modelport/core/paths.py` | 各助手默认配置路径、环境变量覆盖、路径安全校验 |
+| `modelport/core/store.py` | `state.json` 读写与串行化变更 |
+| `modelport/core/vault.py` | `credentials.json` 密钥仓库（mode 0600） |
+| `modelport/core/diff.py` | LCS 行级差异（大文件退化为整体替换，避免内存爆炸） |
+| `modelport/core/yaml.py` | OMP 用的 YAML 子集解析/序列化（拒绝锚点/别名/标签） |
+| `modelport/core/yaml_edit.py` | DSH `cordis.patch.yml` 的局部块编辑，保留其他行 |
+| `modelport/core/capability_modes.py` / `reasoning_mode.py` | 导出期的能力/推理三态覆盖 |
+| `modelport/resources/` | 包内资源：`icon.png` 应用图标、`modelport.schema.json` 内部配置 JSON Schema（draft 2020-12） |
+| `build.ps1` / `build.sh` | Windows / Linux x64 便携版打包脚本（PyInstaller） |
 | `start.cmd` / `start.ps1` / `start.sh` | 各平台启动器（保持行为一致） |
-| `test/` | Node 内置测试（unit + e2e）与测试支持（mock provider、UI fixture） |
+| `tests/` | Python `unittest`（unit + e2e）与测试支持（mock provider、UI fixture） |
+| `pyproject.toml` | 项目元数据（版本、Python 版本要求、包目录） |
 
 ## 4. 数据与存储
 
@@ -109,7 +105,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 | 文件 | 内容 |
 | --- | --- |
 | `modelport.json` | 唯一的可读内部配置（提供商、模型、覆盖项、选区、导出选项、限制） |
-| `modelport.schema.json` | 启动时从 `src/resources` 复制，供编辑器校验 |
+| `modelport.schema.json` | 启动时从 `modelport/resources` 复制，供编辑器校验 |
 | `state.json` | 运行时缓存：`connections`、`backups`、`preferences`、`settings`、`headerOwnership` |
 | `credentials.json` | API Key 映射（`{version, updatedAt, keys}`），POSIX 权限 0600 |
 | `backups/<时间戳>-<短id>/` | 写入前复制的目标文件（0600，最多保留 200 条记录） |
@@ -145,35 +141,36 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 ```
 
 - 配置里禁止出现明文 `apiKey` 字段；归一化时遇到会报错。
-- `modelport.json` 是启动时的数据源：存在则据此重建内存状态（`stateFromConfig`）；不存在则从 `state.json` 生成（`configFromState`）。每次状态变更后 `syncConfig()` 回写。
+- `modelport.json` 是启动时的数据源：存在则据此重建内存状态（`state_from_config`）；不存在则从 `state.json` 生成（`config_from_state`）。每次状态变更后 `sync_config()` 回写。
 - 配置文件损坏时重命名为 `modelport.json.invalid-<时间戳>` 并在状态中保留错误提示。
 - 「文件 → 内部配置」可编辑文本；保存调用 `PUT /api/config`（归一化后重建状态并写盘），「重新加载磁盘文件」调用 `POST /api/config/reload`。
 
 ### 限制字段语义
 
-- `maxOutput` / `maxContext`：统一封顶，0 表示不限制。模型自身值更低时保留原值；未声明时按上限填入。`resolveModelLimits()` 还会把 `maxOutput` 压到不超过上下文的一半（至少 1024）。
+- `maxOutput` / `maxContext`：统一封顶，0 表示不限制。模型自身值更低时保留原值；未声明时按上限填入。发现模型与读取内部配置时还会把 `maxOutput` 压到不超过上下文的一半（至少 1024）；`resolve_model_limits()` 只应用这里配置的封顶。
 - `contextMode` / `contextIncludesOutput` 当前保留在配置中并透传，但现有适配器均把上下文写成输入 + 输出的总窗口，界面也不暴露这两个开关。
 
 ## 5. 核心流程
 
-### 5.1 发现（`discovery.mjs`）
+### 5.1 发现（`discovery.py`）
 
 - URL 拼接：OpenAI 类默认 `<base>/models`（若 base 只有根路径则补 `/v1/models`，已是 `/vN` 结尾则加 `/models`）；Anthropic 为 `<root>/v1/models` 并分页（`limit=1000`、`after_id`，最多 10 页）。自定义 `discoverPath` 优先。
 - OpenAI 类在无自定义路径时会在 404 后回退尝试 `<origin>/models`。
 - 限制：响应体 32MB、模型数量 5000、单请求超时 45s（探测 60s）。
-- 错误映射：401/403 提示检查 Key；404 提示 `/v1`；429 限流；非 JSON 提示地址不是 API 根路径。响应内容中出现的 Key 会被 `maskSecretText` 打码。
+- 错误映射：401/403 提示检查 Key；404 提示 `/v1`；429 限流；非 JSON 提示地址不是 API 根路径。响应内容中出现的 Key 会被 `mask_secret_text` 打码。
 - 模型归一化：兼容多种字段名（`context_length`、`context_window`、`max_output_tokens`、`architecture.input_modalities`、`supported_parameters`、`reasoning_efforts` 等），生成 `{id, displayName, type, contextWindow, maxOutput, vision, reasoning, tools, reasoningEfforts, modalities, sources, confidence, warnings}`。
-- `enrichModel` 不按名称推断能力；`isChatModel` 用正则排除 embed / rerank / whisper / tts / image / audio / realtime 等非对话模型。
-- `detectUniform` 在 ≥5 个模型中某值占比 ≥70% 时给出「提供商标称一致，请核对」的警告。
-- `probeModel` 发最小请求：Chat `max_tokens: 16`、Responses `max_output_tokens: 16`、Anthropic `max_tokens: 8`；推理端点若拒绝 `max_tokens` 会重试 `max_completion_tokens`。视觉探测使用 1×1 PNG；若错误信息命中 image/vision/unsupported 等字样则报告 `supported: false`。
+- `enrich_model` 不按名称推断能力；`is_chat_model` 用正则排除 embed / rerank / whisper / tts / image / audio / realtime 等非对话模型。
+- `detect_uniform` 在 ≥5 个模型中某值占比 ≥70% 时给出「提供商标称一致，请核对」的警告。
+- `probe_model` 发最小请求：Chat `max_tokens: 16`、Responses `max_output_tokens: 16`、Anthropic `max_tokens: 8`；推理端点若拒绝 `max_tokens` 会重试 `max_completion_tokens`。视觉探测使用 1×1 PNG；若错误信息命中 image/vision/unsupported 等字样则报告 `supported: false`。
+- HTTP 请求使用 `urllib.request`，自动遵循系统/环境代理（`HTTPS_PROXY` / `HTTP_PROXY`）。
 
-### 5.2 覆盖项（`enrich.mjs`）
+### 5.2 覆盖项（`enrich.py`）
 
 - 可覆盖字段：`displayName`、`contextWindow`、`maxOutput`、`vision`、`reasoning`、`tools`。
-- 覆盖值写入 `connection.overrides[modelId]`；原始值保留在 `baseModels`，`stateFromConfig` 恢复时以 `baseModels` 为基底再应用覆盖项。
+- 覆盖值写入 `connection.overrides[modelId]`；原始值保留在 `baseModels`，`state_from_config` 恢复时以 `baseModels` 为基底再应用覆盖项。
 - 前端「模型能力」对话框保存时提交完整覆盖对象；「恢复自动」删除该模型的覆盖键。
 
-### 5.3 计划生成（`planner.createPlan`）
+### 5.3 计划生成（`planner.create_plan`）
 
 输入（`POST /api/plan`）：
 
@@ -193,7 +190,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 1. 校验选区、提供商与模型存在且为对话模型、提供商 id 不重复。
 2. 对每个启用的目标：校验自定义路径（文件名必须在 `allowedBasenames` 内且解析后位于 `home` 内）；按 `compatibleProtocols` 过滤不兼容提供商并记录 `skipped`。
 3. 调用适配器 `build(ctx)` 得到待写文件；拒绝 `home` 之外的路径；同一路径冲突时跳过并警告。
-4. 用 `maskSecretText` 打码现有内容与生成内容，计算 `unifiedDiff`；为每个文件生成 `id`（`<target>:<basename>:<序号>`）、`status`（`new`/`update`/`unchanged`）、`baselineHash`、`content`、`contentMasked`、`diff`、`size`、`warnings`、`notes`。
+4. 用 `mask_secret_text` 打码现有内容与生成内容，计算 `unified_diff`；为每个文件生成 `id`（`<target>:<basename>:<序号>`）、`status`（`new`/`update`/`unchanged`）、`baselineHash`、`content`、`contentMasked`、`diff`、`size`、`warnings`、`notes`。
 5. 保存计划到内存 `Map`，TTL 30 分钟；同时记录 `headerOwnership`（每个提供商本次管理的请求头名）和 `sourceFingerprint`（提供商配置快照哈希）。
 
 返回给前端的计划不包含完整明文 `content` 与 `baselineHash`；需要查看明文时调用 `POST /api/plan/:id/reveal`。
@@ -203,7 +200,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 1. 计划必须存在、未过期且未消费。
 2. 重新计算每个提供商的快照哈希，与 `sourceFingerprint` 不一致则 409 `plan_stale`。
 3. 对每个待写文件做预检：当前文件哈希必须等于 `baselineHash`（先全部预检再写入，避免部分应用）。
-4. `status === "unchanged"` 跳过；其余：若原文件存在且 `backup !== false`，先复制到 `backups/`；再通过 `writeFileAtomic`（临时文件 + rename，Windows 遇占用时回退直接覆盖）写入，mode 0600。
+4. `status === "unchanged"` 跳过；其余：若原文件存在且 `backup !== false`，先复制到 `backups/`；再通过 `write_file_atomic`（临时文件 + rename，Windows 遇占用时回退直接覆盖）写入，mode 0600。
 5. 更新 `state.backups`（保留最近 200 条，并清理磁盘上无记录引用的目录）与 `headerOwnership`；标记计划已消费（不可重复应用）。
 6. 返回每个文件的 `applied` / `backup` / `reason` / `error`。
 
@@ -215,57 +212,57 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 
 ### 5.6 请求头管理
 
-`state.headerOwnership[targetId][providerId]` 记录上次应用时由 ModelPort 写入的请求头名。适配器调用 `mergeHeaders(existing, current, managedNames)`：先删除已管理但用户这次移除的头，再合并当前连接请求头，保留从未被管理的头。
+`state.headerOwnership[targetId][providerId]` 记录上次应用时由 ModelPort 写入的请求头名。适配器调用 `merge_headers(existing, current, managedNames)`：先删除已管理但用户这次移除的头，再合并当前连接请求头，保留从未被管理的头。
 
 ## 6. 适配器
 
-适配器统一接口（`src/core/adapters/index.mjs`）：
+适配器统一接口（`modelport/core/adapters/__init__.py`）：
 
-```js
-export const adapter = {
-  ...targetMetadata("id"), // id/name/short/mark/description/homepage/compatibleProtocols/keyModes/keyModeLabels/hint
-  detect(ctx),             // { path, exists, installed, cliPath, note }
-  build(ctx),              // { files: [{ path, format, content, existing, warnings, notes }], warnings }
-};
+```python
+adapter = {
+    **target_metadata("id"),  # id/name/short/mark/description/homepage/compatibleProtocols/keyModes/keyModeLabels/hint
+    "detect": detect,         # {path, exists, installed, cliPath, note}
+    "build": build,           # {files: [{path, format, content, existing, warnings, notes}], warnings}
+}
 ```
 
 `ctx` 由 `planner` 构造：`home`、`env`、`configPaths`、`pathExists`、`which`、`readFile`（带缓存）、`entries`（每个含 `connection`、`providerId`、`models`、`apiKey`、`envVar`）、`managedHeaders`、`options`（`keyMode`、`configPath`）、`limits`、`reasoningMode`、`includeCosts`。
 
 `entry.envVar`：若连接配置了 `keyEnv` 则用之，否则 `<PROVIDER_ID>_API_KEY`。
 
-公共工具（`shared.mjs`）：`PROTOCOLS` 映射（各协议对应的 Pi `api` 值与 OpenCode npm 包名）、`targetBaseUrl`（Anthropic 去掉 `/v1`，OpenAI 类确保有基路径）、`resolveModelLimits`、`formattedCost`、`opencodeCapabilities`、`opencodeModelKey`、`mergeHeaders`。
+公共工具（`shared.py`）：`PROTOCOLS` 映射（各协议对应的 Pi `api` 值与 OpenCode 包名）、`target_base_url`（Anthropic 去掉 `/v1`，OpenAI 类确保有基路径）、`resolve_model_limits`、`formatted_cost`、`opencode_capabilities`、`opencode_model_key`、`merge_headers`。
 
 ### 6.1 目标一览
 
-| 目标 | 默认路径（`paths.mjs`） | 允许文件名 | 密钥模式 | 写入策略 |
+| 目标 | 默认路径（`paths.py`） | 允许文件名 | 密钥模式 | 写入策略 |
 | --- | --- | --- | --- | --- |
 | `opencode` | `<XDG_CONFIG_HOME 或 ~/.config>/opencode/opencode.json(c)` | `opencode.json`, `opencode.jsonc` | literal/env/none | 读写 JSONC；保留未知顶层字段，删除未选中的 `providers`，保留选中提供商已有的其他字段并覆盖 `models`；env 写 `{env:VAR}` 并写入 `env` 数组；`apiKey` 为空或 none 时省略 |
 | `mimo` | `MIMOCODE_HOME/config` 或 `<xdg>/mimocode`；`mimocode.jsonc` > `mimocode.json` > `config.json` > 默认 `mimocode.json` | `mimocode.json(c)`, `config.json` | literal/env/none | 结构同 OpenCode V1：`provider.<id>.options/npm/models`；Anthropic 的 baseURL 自动补 `/v1` |
 | `pi` | `PI_CODING_AGENT_DIR` 或 `~/.pi/agent/models.json` | `models.json` | literal/env/none | `providers.<id>` 用 `baseUrl`/`api`/`apiKey`/`headers`/`models`；env 写 `$VAR`；保留已有提供商字段；删除未选中提供商 |
 | `omp` | `~/.omp/agent/models.yml`（存在 `models.yaml` 时写回它）；支持 `PI_CONFIG_DIR`、`PI_CODING_AGENT_DIR`、`OMP_PROFILE`/`PI_PROFILE` | `models.yml`, `models.yaml` | literal/env/none（env 标签为「写入环境变量名」） | 解析 YAML 子集后重新序列化；`providers` 键为显示名称（大小写不敏感去重加 `-2` 后缀）；env 写裸变量名；literal 写入明文并提示 OMP 可能把值当环境变量名；none 写 `auth: none`（保留 oauth）；Anthropic literal/env 时 `auth: apiKey`；有注释会警告；锚点/别名/标签直接报错 |
 | `zcode` | `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` 或 `~/.zcode/v2/provider_config.json` | `provider_config.json` | literal/none | 只接受 `schemaVersion === 1`；管理 `group` 为空或 `standard-personal` 且无 `templateId`、非 `builtin:`/`account:` 的规则；保留官方规则、`defaultModelSelection`、已有 `enabled`/`logo`/`visibility`/请求头；写 `providerOrder`、`providerConfigRules.providerRules`、`modelConfigRules.providerModelRules`（上下文、输出上限、图片输入、推理等级），清理旧版遗留字段；手动规则优先不覆盖 |
-| `dsh` | `DSH_PROFILE_DIR` 或 `<DSH_HOME 或 ~/.dsh>/profiles/<DSH_PROFILE 或 desktop>/cordis.patch.yml`；不存在时回退到首个已有 patch 文件的 profile | `cordis.patch.yml` | env/none | 用 `yaml-edit.mjs` 只替换 `@deepseek-ai/dsh-llm-pi-ai` 条目 `config.providers` 块；`apiKeyEnv` 引用环境变量（none 时省略）；模型写 `contextWindow`/`maxTokens`/`input`/`reasoningEfforts: false`；`config` 或 `providers` 为内联写法时报错 |
+| `dsh` | `DSH_PROFILE_DIR` 或 `<DSH_HOME 或 ~/.dsh>/profiles/<DSH_PROFILE 或 desktop>/cordis.patch.yml`；不存在时回退到首个已有 patch 文件的 profile | `cordis.patch.yml` | env/none | 用 `yaml_edit.py` 只替换 `@deepseek-ai/dsh-llm-pi-ai` 条目 `config.providers` 块；`apiKeyEnv` 引用环境变量（none 时省略）；模型写 `contextWindow`/`maxTokens`/`input`/`reasoningEfforts: false`；`config` 或 `providers` 为内联写法时报错 |
 | `vscode` | Windows：`APPDATA`（须在 home 内，否则 `~/AppData/Roaming`）+ `Code/User`；macOS：`~/Library/Application Support/Code/User`；Linux：`<xdg>/Code/User`；文件 `chatLanguageModels.json` | `chatLanguageModels.json` | literal/none | 根节点必须为数组；只替换 `vendor === "customendpoint"` 的分组（按分组名匹配，未选中的自定义分组移除），其他分组原样保留；`apiType` 映射 `chat-completions`/`responses`/`messages`；`url` 为完整端点；literal 把 Key 写入模型级 `requestHeaders`（`Authorization: Bearer` 或 `x-api-key`），none 省略；请求头经 VS Code 保留头/非法头过滤，最多 20 个；`toolCalling`/`vision` 未声明写 `false`；上下文/输出未声明时补 128000 / 16000 并提醒；Responses 写 `statefulResponses: false` |
 
 说明：
 
 - 所有目标只写用户级配置，不触碰框架默认模型、子代理等设置（VS Code 仅管理 `vendor: customendpoint` 分组）。
-- 目标元数据集中在 `src/core/targets.mjs`；前端通过 `/api/targets` 获取 `keyModes`、`keyModeLabels`、`compatibleProtocols`、文件检测结果（`path`、`displayPath`、`exists`、`installed`、`cliPath`）。
-- `sanitizeOptions` 会纠正目标不支持的密钥模式：不支持 `env` 时优先回退到 `none`，不会静默升级为明文。
+- 目标元数据集中在 `modelport/core/targets.py`；前端通过 `/api/targets` 获取 `keyModes`、`keyModeLabels`、`compatibleProtocols`、文件检测结果（`path`、`displayPath`、`exists`、`installed`、`cliPath`）。
+- `sanitize_options` 会纠正目标不支持的密钥模式：不支持 `env` 时优先回退到 `none`，不会静默升级为明文。
 - 适配器使用的 `ctx.options.configPath` 已由 planner 校验并解析为绝对路径。
 
 ### 6.2 添加新适配器
 
-1. 在 `src/core/targets.mjs` 增加目标元数据（含 `allowedBasenames`、`keyModes`、`compatibleProtocols`、`defaults`、`hint`）。
-2. 在 `src/core/paths.mjs` 的 `configPaths()` 增加默认路径（支持环境变量覆盖）。
-3. 新建 `src/core/adapters/<id>.mjs`，实现 `detect` 与 `build`，复用 `shared.mjs` 的工具。
-4. 在 `src/core/adapters/index.mjs` 注册。
-5. 在 `src/resources/modelport.schema.json` 的 `agents.properties` 增加该目标（使内部配置校验完整）。
-6. 如涉及新协议或新格式解析器，补充 `test/unit` 或 `test/e2e` 用例；如打包需要，确认 `build.ps1`/`build.sh` 的 PyInstaller 隐藏导入与 `src/` 复制规则（后端目录整体复制，通常无需改）。
+1. 在 `modelport/core/targets.py` 增加目标元数据（含 `allowedBasenames`、`keyModes`、`compatibleProtocols`、`defaults`、`hint`）。
+2. 在 `modelport/core/paths.py` 的 `config_paths()` 增加默认路径（支持环境变量覆盖）。
+3. 新建 `modelport/core/adapters/<id>.py`，实现 `detect` 与 `build`，复用 `shared.py` 的工具。
+4. 在 `modelport/core/adapters/__init__.py` 注册。
+5. 在 `modelport/resources/modelport.schema.json` 的 `agents.properties` 增加该目标（使内部配置校验完整）。
+6. 如涉及新协议或新格式解析器，补充 `tests/unit` 或 `tests/e2e` 用例；PyInstaller 通过 `--collect-submodules modelport` 自动收集新模块。
 
 ## 7. 后端 API 路由
 
-由 `src/server/app.mjs` 的 `dispatch(method, pathname, body)` 处理（stdio 上的逻辑 HTTP 风格路由）：
+由 `modelport/api.py` 的 `dispatch(method, pathname, body)` 处理：
 
 | 方法与路径 | 说明 |
 | --- | --- |
@@ -286,14 +283,14 @@ export const adapter = {
 | `POST /api/config/reload` | 从磁盘重新加载内部配置 |
 | `PUT /api/preferences` | 保存选区、目标选项与限制 |
 
-`UserError` 带 `status` 与 `code`，rpc 层转为 `ok:false` 响应；非 `UserError` 返回 500 并记录堆栈。
+`UserError` 带 `status` 与 `code`，由前端 `ApiClient` 转为 `ApiError`；非 `UserError` 返回 500 并记录堆栈。
 
 保留提供商 id：`openai`、`ollama`、`lmstudio`、`amazon-bedrock`、`amazon-bedrock-runtime`、`gcp`；重名时自动追加 `-2`、`-3`… 或 `-custom`。
 
 ### 路由与状态补充
 
 - 提供商 id 由 `slugify()` 生成（小写字母数字连字符，≤48 字符）；改名迁移 `credentials.json` 与选区键。
-- `normalizeBaseUrl()`：缺协议时本地/私有地址补 `http://`，其余补 `https://`；去掉结尾斜杠；去掉误填的 `/chat/completions`、`/responses`、`/messages`、`/models` 后缀。
+- `normalize_base_url()`：缺协议时本地/私有地址补 `http://`，其余补 `https://`；去掉结尾斜杠；去掉误填的 `/chat/completions`、`/responses`、`/messages`、`/models` 后缀。
 - 请求头校验：名称需符合 RFC 7230 token 字符，值必须是 ≤1000 字符的字符串。
 - `keyEnv` 必须是合法环境变量名。
 
@@ -315,7 +312,6 @@ export const adapter = {
 | --- | --- |
 | `AMC_HOME` | 覆盖“用户主目录”，主要用于测试或特殊安装；同时约束所有写入路径 |
 | `AMC_DATA_DIR` | 覆盖 ModelPort 数据目录（默认 `~/.modelport`） |
-| `AMC_BACKEND` | `1` 时等同于 `--backend`（前端启动后端时设置） |
 | `XDG_CONFIG_HOME` | 覆盖 OpenCode / MiMo Code / VS Code（Linux）配置根 |
 | `MIMOCODE_HOME` | 覆盖 MiMo Code profile 根（全局配置在其 `config/` 下） |
 | `PI_CODING_AGENT_DIR` | 覆盖 Pi 的 agent 目录；也作为 OMP 默认 profile 的 agent 目录 |
@@ -324,15 +320,15 @@ export const adapter = {
 | `DSH_HOME` / `DSH_PROFILE` / `DSH_PROFILE_DIR` | DSH 配置根、profile 名或 profile 目录 |
 | `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` | 覆盖 ZCode 个人配置位置（与 ZCode 同名变量一致） |
 | `APPDATA` | Windows 下 VS Code 用户配置根（需位于 home 内） |
-| `HTTPS_PROXY` + `NODE_USE_ENV_PROXY=1` | 让 Node 24+ 的 `fetch` 使用公司代理 |
+| `HTTPS_PROXY` / `HTTP_PROXY` | `urllib` 默认读取环境/系统代理配置 |
 
-注意：`configPaths()` 在创建核心时读取一次环境；测试或便携启动前设置才有效。
+注意：`config_paths()` 在创建核心时读取一次环境；测试或便携启动前设置才有效。
 
 ## 10. 安全模型
 
 - 信任边界为当前操作系统账户；`credentials.json`、备份文件与写入的配置文件在 POSIX 下使用 0600。
-- 所有目标路径必须位于 `home` 内；自定义路径还要匹配允许文件名（如只能写 `cordis.patch.yml`），并解析父目录的真实路径防止符号链接逃逸（`validateConfigPath`）。
-- 生成计划与恢复备份都会再次校验 `isPathInside`。
+- 所有目标路径必须位于 `home` 内；自定义路径还要匹配允许文件名（如只能写 `cordis.patch.yml`），并解析父目录的真实路径防止符号链接逃逸（`validate_config_path`）。
+- 生成计划与恢复备份都会再次校验 `is_path_inside`。
 - 响应预览与错误消息中的密钥会被打码；`reveal` 是显式接口，仅用于用户主动查看/导出。
 - 前端不监听端口，不存在本地 HTTP 被局域网访问或跨站请求的攻击面。
 - 明文密钥可能出现在 OpenCode/MiMo/Pi/OMP/ZCode 配置、VS Code `requestHeaders`、备份文件与「显示密钥」/「导出」结果中；预览和界面会提醒用户不要提交或公开。
@@ -345,9 +341,7 @@ export const adapter = {
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-参数：`-Python`（构建用 Python 3.10+ 带 Tkinter）、`-NodeVersion`（固定 Node 版本，默认取最新 LTS）、`-NodeZip`（离线 zip）、`-Name`（输出目录/压缩包名，默认 `ModelPort-portable-win-x64`）、`-DistDir`（默认 `dist`）。
-
-流程：定位 Python 并校验 `tkinter` → 在 `.venv` 安装/复用 PyInstaller → PyInstaller `--windowed --name ModelPort` 打包 `src/frontend/modelport.py`（`--paths src/frontend`、`--add-data icon.png`、隐藏导入 `theme/backend/app/page_models/page_review/page_targets/palette/dialogs/util`）→ 下载/解压 Node → 组织包目录 `ModelPort.exe` + `_internal/` + `runtime/node.exe` + `src/{cli.mjs,server,core,resources}` + `package.json/README.md/LICENSE`（Node LICENSE 放 `runtime/NODE-LICENSE.txt`）→ 压缩 zip。
+脚本无参数：优先使用项目 `.venv` 中的 Python，否则使用 `python`；需预先安装 PyInstaller（`pip install pyinstaller`）。流程：校验 `PyInstaller`/`tkinter` → PyInstaller `--windowed --name ModelPort` 打包 `modelport/__main__.py`（`--paths <项目根>`、`--add-data modelport/resources;modelport/resources`、`--collect-submodules modelport`）→ 组装 `ModelPort.exe` + `_internal/`（含 `modelport` 包、UI、后端与资源）+ `README.md/LICENSE` → 输出 `dist/ModelPort-portable-win-x64.zip`。
 
 ### Linux x64（`build.sh`）
 
@@ -355,33 +349,36 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ./build.sh
 ```
 
-参数：`--python`、`--node-version`、`--node-archive`、`--name`、`--dist-dir`。产物 `ModelPort` + `_internal/` + `runtime/node` + `src/`，打包为 `.tar.gz`。仅支持 Linux x86_64；PyInstaller 依赖构建机 glibc，Node 官方 Linux 二进制要求 glibc 2.28+。
+脚本无参数：优先使用 `.venv/bin/python`，否则 `python3`；需预先安装 PyInstaller。产物 `ModelPort` + `_internal/`（含 `modelport` 包与资源）+ `README.md/LICENSE`，输出 `dist/ModelPort-portable-linux-x64.tar.gz`。仅支持 Linux x86_64；PyInstaller 依赖构建机 glibc。
 
 ### 运行时查找规则
 
-`backend.app_root_dir()`：PyInstaller 运行时（`sys.frozen`）取可执行文件所在目录；源码运行时向上查找同时包含 `src/cli.mjs` 的目录。`_find_node()` 先找 `<root>/runtime/node(.exe)`，再找 `PATH`。`src/cli.mjs` 缺失或 Node 缺失会抛出带中文说明的 `RuntimeError`。
+`Backend.start()` 直接导入 `modelport.api.create_core()`（同一进程内）；模块缺失会抛出带中文说明的 `RuntimeError`。`modelport.resource_path()` 在源码运行时读取 `modelport/resources/`，PyInstaller 运行时读取 `<_MEIPASS>/modelport/resources/`（打包时由 `--add-data` 放入）。
 
-两个平台不能交叉打包；首次构建需要联网下载 PyInstaller 与 Node（或指定本地归档）。`build.ps1`/`build.sh` 中 `palette` 隐藏导入已随前端移除，目前无害但可在下次调整打包脚本时清理。
+两个平台不能交叉打包；首次构建需要联网安装 PyInstaller（或复用已有 `.venv`）。
 
 ## 12. 测试
 
-- 运行：`npm test`（执行 `node --test test/unit/util.test.mjs test/e2e/api.test.mjs`）；受限沙箱可 `npm run test:fast`（Node 22+，跳过子进程隔离）。当前共 77 个用例（33 unit + 44 e2e），全部通过。
-- `test/unit/util.test.mjs`：纯函数测试——限制解析、URL 归一化、JSONC、diff、配置转换、DSH YAML 块编辑、YAML 解析/序列化、密钥打码、模型命名/过滤、覆盖模式、`mergeHeaders`、`configPaths`（OMP 与 VS Code 路径）。
-- `test/e2e/api.test.mjs`：通过 `createCore()` 与临时 `AMC_HOME`/`AMC_DATA_DIR` 走完整流程，覆盖发现/探测、各适配器输出、覆盖项、限制封顶、迁移/编辑、备份恢复、计划过期与陈旧检测、请求头管理、VS Code 适配器等。
-- `test/support/mock-provider.mjs`：本地 HTTP mock，提供 OpenAI `/v1/models`、`/v1/chat/completions`、`/v1/responses`、Anthropic `/anthropic/v1/models`、`/anthropic/v1/messages`，以及超多模型、异常时间戳、能力声明等分支（鉴权 Key 为 `test-key` / `anthropic-key`）。
-- `test/support/ui-fixture.mjs`：在 `.tmp/ui-fixture` 生成临时 home/data 与 mock 提供商，打印路径供手动启动桌面界面做视觉检查（通过 `AMC_HOME`/`AMC_DATA_DIR` 指向）。
-- 运行环境：Node.js 20+（当前环境 v26）、Python 3.10+（当前 3.14）。
-- Windows 上若 PowerShell 禁止运行 `npm.ps1`，可直接使用 `node --test ...` 或修改执行策略。
+- 运行：`python -m unittest discover -s tests -p "test_*.py" -v`（或分别运行 `python tests/unit/test_util.py`、`python tests/e2e/test_api.py`）。当前共 77 个用例（33 unit + 44 e2e），全部通过。
+- `tests/unit/test_util.py`：纯函数测试——限制解析、URL 归一化、JSONC、diff、配置转换、DSH YAML 块编辑、YAML 解析/序列化、密钥打码、模型命名/过滤、覆盖模式、`merge_headers`、`config_paths`（OMP 与 VS Code 路径）。
+- `tests/e2e/test_api.py`：通过 `create_core()` 与临时 `AMC_HOME`/`AMC_DATA_DIR` 走完整流程，覆盖发现/探测、各适配器输出、覆盖项、限制封顶、迁移/编辑、备份恢复、计划过期与陈旧检测、请求头管理、VS Code 适配器等。
+- `tests/support/mock_provider.py`：本地 HTTP mock，提供 OpenAI `/v1/models`、`/v1/chat/completions`、`/v1/responses`、Anthropic `/anthropic/v1/models`、`/anthropic/v1/messages`，以及超多模型、异常时间戳、能力声明等分支（鉴权 Key 为 `test-key` / `anthropic-key`）。
+- `tests/support/ui_fixture.py`：在 `.tmp/ui-fixture` 生成临时 home/data 与 mock 提供商，打印路径供手动启动桌面界面做视觉检查（通过 `AMC_HOME`/`AMC_DATA_DIR` 指向）。
+- 运行环境：Python 3.10+（当前环境 3.14），仅标准库。
+
+### 基准配置一致性验证
+
+纯 Python 迁移前后，使用当前系统内真实配置的副本做了逐字节对比：先留档 `~/.modelport` 与 7 个助手配置文件，运行旧 Node 后端生成计划并应用，保存全部预览内容与写入结果；再用 Python 后端对同一份留档配置副本执行相同流程，比较 `GET /api/state`、`POST /api/plan`（除随机 id/时间戳外）、`reveal` 明文内容、`apply` 结果以及最终 7 个配置文件字节与 `modelport.json`。结果全部一致。
 
 ## 13. 已知技术债与注意事项
 
-- `targets.mjs` 中 ZCode 的 `hint` 仍写「不删除已有条目」，与实际行为（替换未选中的自定义规则、保留官方规则）不一致，描述文案需要同步。
-- `contextMode` / `contextIncludesOutput` 字段当前无实际适配器差异；如需支持「输入窗口 vs 总窗口」转换，应在 `resolveModelLimits` 或适配器层实现。
+- `targets.py` 中 ZCode 的 `hint` 仍写「不删除已有条目」，与实际行为（替换未选中的自定义规则、保留官方规则）不一致，描述文案需要同步。
+- `contextMode` / `contextIncludesOutput` 字段当前无实际适配器差异；如需支持「输入窗口 vs 总窗口」转换，应在 `resolve_model_limits` 或适配器层实现。
 - `includeCosts`（默认 `false`）和 `backupBeforeWrite`（默认 `true`）存在 `state.settings` 中，但前端未暴露开关：计划请求 `includeCosts` 硬编码为 `false`，备份开关由预览页复选框控制并随 `/api/apply` 传递。
 - 适配器输出的是纯文本；JSONC 写回通过对象序列化（注释丢失），OMP 通过 YAML 子集重新序列化（注释丢失），DSH 使用局部行编辑（保留注释）。
-- 打包脚本中的 PyInstaller 隐藏导入 `palette` 对应已删除的 `src/frontend/palette.py`，不影响构建但可以移除。
-- ZCode 对未知字段要求严格，适配器刻意不透传已有规则中的未知字段；若 ZCode 更新字段集合需同步 `zcode.mjs`。
+- ZCode 对未知字段要求严格，适配器刻意不透传已有规则中的未知字段；若 ZCode 更新字段集合需同步 `zcode.py`。
 - VS Code 适配器仅管理 `vendor: "customendpoint"` 分组；路径计算依赖 `home` 与 `APPDATA` 的关系，在 `AMC_HOME` 指向非默认目录时需显式提供 `APPDATA` 或使用自定义配置路径。
+- Python 实现为逐字节复刻旧 Node 输出，`modelport/core/util.py` 内保留了 `js_json_dumps`、JS 数字/真值/舍入语义等兼容层；修改序列化逻辑时需同步更新单元测试与基准对比。
 
 ## 14. 外部参考
 
