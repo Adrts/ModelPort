@@ -259,7 +259,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(text["contextWindow"], 128000)
 
         embedding = find_item(models, "id", "text-embedding-3-large")
-        self.assertEqual(embedding["type"], "other")
+        self.assertEqual(embedding["type"], "chat")
 
         self.__class__.openai_connection = connection
 

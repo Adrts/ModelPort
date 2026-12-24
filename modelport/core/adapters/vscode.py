@@ -194,7 +194,7 @@ def _build_model(model, entry, ctx, headers, state):
         max_output = context_window
         state["outputClamped"] += 1
     protocol = entry["connection"]["protocol"]
-    out = {
+    out: dict[str, Any] = {
         "id": js_str(model.get("id")),
         "name": js_str(model.get("displayName") or model.get("id")),
         "url": _endpoint_url(protocol, entry["connection"]["baseUrl"]),

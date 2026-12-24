@@ -72,16 +72,16 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         self._closing = False
         self._search_after_id = None
 
-        self.state = {}
-        self.app_info = {}
-        self.connections = []
+        self.state: dict[str, Any] = {}
+        self.app_info: dict[str, Any] = {}
+        self.connections: list[dict[str, Any]] = []
         self.targets = []
-        self.protocols = []
+        self.protocols: list[dict[str, Any]] = []
         self.backups = {"count": 0, "latest": None}
-        self.config_info = {}
+        self.config_info: dict[str, Any] = {}
 
         self.selection = {}
-        self.target_options = {}
+        self.target_options: dict[str, Any] = {}
         self.limits = normalize_limits({})
         self.reasoning_mode = "on"
         self.capability_modes = {"vision": "follow", "tools": "on"}
@@ -444,11 +444,16 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         sel = {}
         for conn in self.connections:
             cid = conn.get("id")
-            raw_ids = raw_sel.get(conn.get("providerId")) or raw_sel.get(cid) or []
+            provider_key = conn.get("providerId")
+            raw_ids = (
+                (raw_sel.get(provider_key) if isinstance(provider_key, str) else None)
+                or (raw_sel.get(cid) if isinstance(cid, str) else None)
+                or []
+            )
             ids = raw_ids if isinstance(raw_ids, list) else []
             valid = {m.get("id") for m in (conn.get("models") or []) if m.get("type") == "chat"}
-            chosen = {str(i) for i in ids if isinstance(i, str) and i in valid}
-            if chosen:
+            chosen = {i for i in ids if isinstance(i, str) and i in valid}
+            if chosen and isinstance(cid, str):
                 sel[cid] = chosen
         self.selection = sel
         raw_agents_obj = prefs.get("agents")

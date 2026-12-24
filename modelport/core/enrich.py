@@ -4,7 +4,6 @@ from __future__ import annotations
 import math
 import re
 
-from .heuristics import is_chat_model, pretty_model_name
 from .util import clamp_int, is_finite_number, js_str, js_trim
 
 
@@ -34,15 +33,11 @@ def detect_uniform(models):
     return {"context": stats(contexts), "output": stats(outputs)}
 
 
-def _clean_display_name(value, model_id):
-    if not isinstance(value, str) or not value:
+def _clean_display_name(value):
+    if not isinstance(value, str):
         return None
     name = js_trim(value)
-    if not name or len(name) > 90:
-        return None
-    if name.lower() == js_str(model_id).lower():
-        return None
-    return name
+    return name or None
 
 
 _NON_CHAT_TYPE_HINT = re.compile(r"embed|rerank|transcri|speech|tts|image|audio|moderation")
@@ -87,13 +82,13 @@ def enrich_model(raw):
         sources["tools"] = "provider"
         confidence["tools"] = "high"
 
-    cleaned_name = _clean_display_name(raw.get("displayName"), raw.get("id"))
-    display_name = cleaned_name or pretty_model_name(raw.get("id"))
+    cleaned_name = _clean_display_name(raw.get("displayName"))
+    display_name = cleaned_name or js_str(raw.get("id"))
     display_name_source = "provider" if cleaned_name else "derived"
 
     type_hint = js_str(raw.get("rawType") or "").lower()
     non_chat_hint = _NON_CHAT_TYPE_HINT.search(type_hint) is not None
-    model_type = "chat" if is_chat_model(raw.get("id")) and not non_chat_hint else "other"
+    model_type = "other" if non_chat_hint else "chat"
     if model_type == "other":
         warnings.append("这可能不是对话模型，默认不会勾选。")
 

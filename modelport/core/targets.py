@@ -20,7 +20,7 @@ def _labels(**overrides):
     return labels
 
 
-TARGETS = {
+TARGETS: dict[str, dict[str, Any]] = {
     "opencode": {
         "id": "opencode",
         "name": "OpenCode",

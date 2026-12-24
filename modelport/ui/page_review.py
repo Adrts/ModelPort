@@ -640,7 +640,7 @@ class ReviewMixin:
     def apply_plan_async(self):
         if not self.plan or self.plan_applied:
             return
-        backup = bool(self.backup_var.get())
+        backup = self.backup_var.get()
         self._busy_button(self.apply_btn, True, "正在写入…")
         self.flash_status("正在写入配置文件…", hold=30)
 

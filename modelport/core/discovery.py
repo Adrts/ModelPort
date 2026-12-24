@@ -45,7 +45,7 @@ def make_headers(connection, api_key):
     custom = connection.get("headers")
     if isinstance(custom, dict):
         headers.update(custom)
-    lower_names = {str(name).lower() for name in headers}
+    lower_names = {name.lower() for name in headers}
     if connection.get("protocol") == "anthropic":
         if api_key and "x-api-key" not in lower_names:
             headers["x-api-key"] = api_key
@@ -100,12 +100,12 @@ def fetch_json(url, *, connection, api_key, method="GET", body=None, timeout_ms=
     headers = make_headers(connection, api_key)
     data = None
     if body is not None and js_truthy(body):
-        if not any(str(name).lower() == "content-type" for name in headers):
+        if not any(name.lower() == "content-type" for name in headers):
             headers["content-type"] = "application/json"
         data = js_json_dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, method=method)
     for name, value in headers.items():
-        request.add_header(str(name), str(value))
+        request.add_header(name, value)
     timeout_seconds = max(0.001, timeout_ms / 1000.0)
     try:
         response = urllib.request.urlopen(request, timeout=timeout_seconds)
@@ -127,7 +127,7 @@ def fetch_json(url, *, connection, api_key, method="GET", body=None, timeout_ms=
         response_headers = dict(error.headers.items()) if error.headers else {}
     except UserError:
         raise
-    except (socket.timeout, TimeoutError):
+    except TimeoutError:
         raise _timeout_error(url, timeout_ms) from None
     except urllib.error.URLError as error:
         reason = error.reason
@@ -547,7 +547,7 @@ def probe_model(connection, api_key, model, kind="chat"):
     started = time.time()
 
     def elapsed():
-        return int(round((time.time() - started) * 1000))
+        return round((time.time() - started) * 1000)
 
     try:
         if connection.get("protocol") == "anthropic":

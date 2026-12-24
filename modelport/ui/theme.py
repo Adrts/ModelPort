@@ -84,11 +84,11 @@ def work_area(root: tk.Misc):
 
 
 def font(size=10, bold=False):
-    return (UI_FONT, int(round(size)), "bold" if bold else "normal")
+    return (UI_FONT, round(size), "bold" if bold else "normal")
 
 
 def mono(size=9, bold=False):
-    return (MONO_FONT, int(round(size)), "bold" if bold else "normal")
+    return (MONO_FONT, round(size), "bold" if bold else "normal")
 
 
 def configure_styles(root: tk.Misc):

@@ -80,7 +80,6 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 | `modelport/core/protocols.py` | 三种协议元数据（Chat / Responses / Anthropic） |
 | `modelport/core/discovery.py` | 模型发现（OpenAI / Anthropic）、归一化、最小探测请求 |
 | `modelport/core/enrich.py` | 模型能力补全、统一值检测（`detect_uniform`）、覆盖项校验与应用 |
-| `modelport/core/heuristics.py` | 对话模型判断、显示名美化 |
 | `modelport/core/modelport_config.py` | 内部配置 v2 的归一化、状态双向转换、读写 |
 | `modelport/core/planner.py` | 目标汇总、生成计划、预览差异、预检、应用、备份/恢复 |
 | `modelport/core/adapters/` | 7 个目标适配器、共享工具（`shared.py`）、注册表（`__init__.py`） |
@@ -159,7 +158,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 - 限制：响应体 32MB、模型数量 5000、单请求超时 45s（探测 60s）。
 - 错误映射：401/403 提示检查 Key；404 提示 `/v1`；429 限流；非 JSON 提示地址不是 API 根路径。响应内容中出现的 Key 会被 `mask_secret_text` 打码。
 - 模型归一化：兼容多种字段名（`context_length`、`context_window`、`max_output_tokens`、`architecture.input_modalities`、`supported_parameters`、`reasoning_efforts` 等），生成 `{id, displayName, type, contextWindow, maxOutput, vision, reasoning, tools, reasoningEfforts, modalities, sources, confidence, warnings}`。
-- `enrich_model` 不按名称推断能力；`is_chat_model` 用正则排除 embed / rerank / whisper / tts / image / audio / realtime 等非对话模型。
+- `enrich_model` 不按名称推断能力或过滤模型；仅当提供商标记的 `rawType`（embed / rerank / whisper / tts / image / audio 等）表明为非对话类型时才标记为 `other`。模型显示名直接使用服务商提供的名称，未提供时回退为模型 ID，不做自动美化。
 - `detect_uniform` 在 ≥5 个模型中某值占比 ≥70% 时给出「提供商标称一致，请核对」的警告。
 - `probe_model` 发最小请求：Chat `max_tokens: 16`、Responses `max_output_tokens: 16`、Anthropic `max_tokens: 8`；推理端点若拒绝 `max_tokens` 会重试 `max_completion_tokens`。视觉探测使用 1×1 PNG；若错误信息命中 image/vision/unsupported 等字样则报告 `supported: false`。
 - HTTP 请求使用 `urllib.request`，自动遵循系统/环境代理（`HTTPS_PROXY` / `HTTP_PROXY`）。

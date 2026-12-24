@@ -324,6 +324,7 @@ def create_core():
             connection = store.connection(segments[2])
             if not connection:
                 raise UserError("提供商不存在。", code="not_found", status=404)
+            current_id = connection.get("id")
             rest = segments[3] if len(segments) > 3 else None
 
             if method == "PATCH" and not rest:
@@ -362,10 +363,10 @@ def create_core():
                     else:
                         raise UserError("API Key 必须是字符串。")
                 new_id = provider_id
-                migrate_connection_id(connection.get("id"), new_id)
+                migrate_connection_id(current_id, new_id)
 
                 def mutate(state):
-                    item = next((c for c in state["connections"] if c.get("id") == connection.get("id")), None)
+                    item = next((c for c in state["connections"] if c.get("id") == current_id), None)
                     if item is None:
                         return
                     item.update(
@@ -401,18 +402,18 @@ def create_core():
 
             if method == "DELETE" and not rest:
                 def mutate(state):
-                    state["connections"] = [c for c in state["connections"] if c.get("id") != connection.get("id")]
+                    state["connections"] = [c for c in state["connections"] if c.get("id") != current_id]
                     selection = (state.get("preferences") or {}).get("selection")
                     if isinstance(selection, dict):
-                        selection.pop(connection.get("id"), None)
+                        selection.pop(current_id, None)
                     ownership = state.get("headerOwnership")
                     if isinstance(ownership, dict):
                         for target_entries in ownership.values():
                             if isinstance(target_entries, dict):
-                                target_entries.pop(connection.get("id"), None)
+                                target_entries.pop(current_id, None)
 
                 store.mutate(mutate)
-                vault.delete(connection.get("id"))
+                vault.delete(current_id)
                 sync_config()
                 return {"status": 200, "payload": {"ok": True}}
 
@@ -421,7 +422,7 @@ def create_core():
                 result = discover_models(connection=connection, api_key=api_key)
 
                 def mutate(state):
-                    item = next((c for c in state["connections"] if c.get("id") == connection.get("id")), None)
+                    item = next((c for c in state["connections"] if c.get("id") == current_id), None)
                     if item is None:
                         return
                     item["models"] = result["models"]
@@ -438,7 +439,7 @@ def create_core():
                 return {
                     "status": 200,
                     "payload": {
-                        "connection": serialize(store.connection(connection.get("id"))),
+                        "connection": serialize(store.connection(current_id)),
                         "endpoint": result["endpoint"],
                         "count": result["count"],
                         "warnings": result["warnings"],
@@ -449,7 +450,7 @@ def create_core():
                 overrides = validate_overrides(body.get("overrides"))
 
                 def mutate(state):
-                    item = next((c for c in state["connections"] if c.get("id") == connection.get("id")), None)
+                    item = next((c for c in state["connections"] if c.get("id") == current_id), None)
                     if item is None:
                         return
                     item["overrides"] = overrides
@@ -457,7 +458,7 @@ def create_core():
 
                 store.mutate(mutate)
                 sync_config()
-                return {"status": 200, "payload": {"connection": serialize(store.connection(connection.get("id")))}}
+                return {"status": 200, "payload": {"connection": serialize(store.connection(current_id))}}
 
             if method == "POST" and rest == "probe":
                 model = next(

@@ -52,7 +52,7 @@ def time_ago(value) -> str:
 
 
 def basename(path: str) -> str:
-    return os.path.basename(str(path or "").replace("\\", "/"))
+    return os.path.basename((path or "").replace("\\", "/"))
 
 
 def format_size(size) -> str:
