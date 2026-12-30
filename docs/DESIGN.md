@@ -326,8 +326,9 @@ adapter = {
 ## 10. 安全模型
 
 - 信任边界为当前操作系统账户；`credentials.json`、备份文件与写入的配置文件在 POSIX 下使用 0600。
-- 所有目标路径必须位于 `home` 内；自定义路径还要匹配允许文件名（如只能写 `cordis.patch.yml`），并解析父目录的真实路径防止符号链接逃逸（`validate_config_path`）。
+- 所有目标路径必须位于 `home` 内；`is_path_inside` 会解析真实路径（含符号链接 / 目录联接）防止逃逸，自定义路径还要匹配允许文件名（如只能写 `cordis.patch.yml`，`validate_config_path`）。
 - 生成计划与恢复备份都会再次校验 `is_path_inside`。
+- 模型请求仅跟随 `http/https` 重定向；跨域或 HTTPS→HTTP 降级时清除鉴权与自定义请求头，避免密钥泄露。
 - 响应预览与错误消息中的密钥会被打码；`reveal` 是显式接口，仅用于用户主动查看/导出。
 - 前端不监听端口，不存在本地 HTTP 被局域网访问或跨站请求的攻击面。
 - 明文密钥可能出现在 OpenCode/MiMo/Pi/OMP/ZCode 配置、VS Code `requestHeaders`、备份文件与「显示密钥」/「导出」结果中；预览和界面会提醒用户不要提交或公开。

@@ -83,6 +83,38 @@ def _decode_body(response, url):
     return b"".join(chunks).decode("utf-8", errors="replace")
 
 
+def _origin(url):
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    port = parts.port
+    if port is None and scheme in ("http", "https"):
+        port = 443 if scheme == "https" else 80
+    return (scheme, host, port)
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects without leaking credentials to another origin or over plain HTTP."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme.lower() not in ("http", "https"):
+            raise urllib.error.HTTPError(req.full_url, code, "不允许的重定向协议", headers, fp)
+        redirect = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirect is None:
+            return None
+        downgrade = _origin(req.full_url)[0] == "https" and _origin(newurl)[0] == "http"
+        if downgrade or _origin(newurl) != _origin(req.full_url):
+            redirect.headers.clear()
+            redirect.add_header("accept", "application/json")
+            redirect.add_header("user-agent", "modelport/0.1")
+        return redirect
+
+
+def _open_request(request, timeout_seconds):
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    return opener.open(request, timeout=timeout_seconds)
+
+
 def _network_cause(reason):
     if isinstance(reason, BaseException):
         code = getattr(reason, "strerror", None) or str(reason)
@@ -97,6 +129,8 @@ def _network_cause(reason):
 
 
 def fetch_json(url, *, connection, api_key, method="GET", body=None, timeout_ms=45_000):
+    if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+        raise UserError("提供商地址必须使用 http 或 https 协议。", code="invalid_url", status=400)
     headers = make_headers(connection, api_key)
     data = None
     if body is not None and js_truthy(body):
@@ -108,7 +142,7 @@ def fetch_json(url, *, connection, api_key, method="GET", body=None, timeout_ms=
         request.add_header(name, value)
     timeout_seconds = max(0.001, timeout_ms / 1000.0)
     try:
-        response = urllib.request.urlopen(request, timeout=timeout_seconds)
+        response = _open_request(request, timeout_seconds)
         status = getattr(response, "status", None) or response.getcode()
         try:
             text = _decode_body(response, url)
