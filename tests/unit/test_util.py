@@ -15,7 +15,7 @@ from modelport.core.cap_badges import capability_badges
 from modelport.core.capability_modes import apply_capability_modes, normalize_capability_modes
 from modelport.core.diff import unified_diff
 from modelport.core.discovery import make_headers
-from modelport.core.heuristics import is_chat_model, pretty_model_name
+from modelport.core.enrich import enrich_model
 from modelport.core.modelport_config import normalize_config, normalize_limits, state_from_config
 from modelport.core.paths import config_paths
 from modelport.core.reasoning_mode import apply_reasoning_mode, normalize_reasoning_mode
@@ -434,42 +434,13 @@ class UtilTests(unittest.TestCase):
         self.assertNotIn("sk-abcdefghijklmnop", masked)
         self.assertRegex(masked, r"••••")
 
-    def test_pretty_model_name(self):
-        self.assertEqual(pretty_model_name("deepseek/deepseek-v4.1-flash-1017"), "DeepSeek V4.1 Flash 1017")
-
-    def test_is_chat_model_excludes_speech_recognition_models(self):
-        self.assertFalse(is_chat_model("mimo-v2.5-asr"))
-        self.assertFalse(is_chat_model("sensevoice-asr"))
-        self.assertFalse(is_chat_model("mimo-v2.5-tts-voiceclone"))
-        self.assertTrue(is_chat_model("mimo-v2.6-flash"))
-        self.assertTrue(is_chat_model("mimo-v2.6-pro"))
-
-    def test_is_chat_model_excludes_image_and_audio_generation_models(self):
-        non_chat = [
-            "Kwai-Kolors/Kolors",
-            "Qwen/Qwen-Image",
-            "Qwen/Qwen-Image-Edit",
-            "Tongyi-MAI/Z-Image-Turbo",
-            "OpenMOSS-Team/MOSS-Image",
-            "FunAudioLLM/CosyVoice2-0.5B",
-            "FunAudioLLM/SenseVoiceSmall",
-            "fnlp/MOSS-TTSD-v0.5",
-            "XingChenAGI/XingChenASR-V3.2",
-            "XingChenAGI/XingChenGSR-V1.0",
-            "PaddlePaddle/PaddleOCR-VL-1.5",
-            "deepseek-ai/DeepSeek-OCR",
-            "Qwen/Qwen3-Omni-30B-A3B-Captioner",
-        ]
-        for model_id in non_chat:
-            self.assertFalse(is_chat_model(model_id), model_id)
-        chat = [
-            "Qwen/Qwen3-VL-32B-Instruct",
-            "Qwen/Qwen3-Omni-30B-A3B-Instruct",
-            "deepseek-ai/DeepSeek-V4-Pro",
-            "mimo-v2.6-flash",
-        ]
-        for model_id in chat:
-            self.assertTrue(is_chat_model(model_id), model_id)
+    def test_enrich_model_keeps_provider_display_name_without_beautifying(self):
+        with_name = enrich_model({"id": "deepseek/deepseek-v4.1-flash-1017", "displayName": "  Provider Name  "})
+        self.assertEqual(with_name["displayName"], "Provider Name")
+        self.assertEqual(with_name["displayNameSource"], "provider")
+        without_name = enrich_model({"id": "deepseek/deepseek-v4.1-flash-1017"})
+        self.assertEqual(without_name["displayName"], "deepseek/deepseek-v4.1-flash-1017")
+        self.assertEqual(without_name["displayNameSource"], "derived")
 
     def test_capability_badges_keep_identical_labels(self):
         labels = lambda model: [badge["label"] for badge in capability_badges(model)]

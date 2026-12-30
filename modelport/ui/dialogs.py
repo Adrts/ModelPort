@@ -967,9 +967,9 @@ class ModelDialog(BaseDialog):
                 "displayName": self.name_var.get().strip(),
                 "contextWindow": self._parse_optional_int(self.context_var.get(), "上下文 tokens", 1000, 20_000_000),
                 "maxOutput": self._parse_optional_int(self.output_var.get(), "最大输出", 128, 20_000_000),
-                "vision": bool(self.vision_var.get()),
-                "reasoning": bool(self.reasoning_var.get()),
-                "tools": bool(self.tools_var.get()),
+                "vision": self.vision_var.get(),
+                "reasoning": self.reasoning_var.get(),
+                "tools": self.tools_var.get(),
             }
         except ValueError as exc:
             self.result_label.configure(text=str(exc), fg=DANGER)
@@ -982,7 +982,7 @@ class ModelDialog(BaseDialog):
         def ok(_result):
             if not self.closed:
                 self.close()
-            self.app.after_model_edited(self.model_id, "能力值已保存：" + str(patch.get("displayName") or self.model_id))
+            self.app.after_model_edited(self.model_id, "能力值已保存：" + (patch.get("displayName") or self.model_id))
 
         def fail(exc):
             if self.closed:

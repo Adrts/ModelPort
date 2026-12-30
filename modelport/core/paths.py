@@ -132,8 +132,10 @@ def config_paths(home, env=None) -> dict:
 
 
 def is_path_inside(child, parent) -> bool:
-    a = os.path.abspath(child)
-    b = os.path.abspath(parent)
+    if not child or not parent:
+        return False
+    a = os.path.realpath(child)
+    b = os.path.realpath(parent)
     try:
         rel = os.path.relpath(a, b)
     except ValueError:

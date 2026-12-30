@@ -29,8 +29,24 @@ def enable_dpi_awareness():
         pass
 
 
-def main():
-    enable_dpi_awareness()
+def _show_startup_error(error: BaseException) -> None:
+    """Report a fatal startup error even when Tk or the console is unavailable."""
+    detail = f"ModelPort 启动失败：{error}"
+    try:
+        messagebox.showerror("ModelPort 启动失败", detail)
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    if os.name == "nt":
+        try:
+            ctypes.windll.user32.MessageBoxW(None, detail, "ModelPort 启动失败", 0x10)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    print(detail, file=sys.stderr)
+
+
+def _create_loading_window():
     root = tk.Tk()
     root.title("ModelPort · 模型港")
     root.configure(bg=theme.BG)
@@ -55,6 +71,16 @@ def main():
     progress.start(12)
     status = tk.Label(box, text="正在启动本地服务…", font=theme.font(9), bg=theme.BG, fg=theme.FAINT)
     status.pack(pady=(12, 0))
+    return root, loading, progress
+
+
+def main():
+    enable_dpi_awareness()
+    try:
+        root, loading, progress = _create_loading_window()
+    except Exception as exc:  # noqa: BLE001
+        _show_startup_error(exc)
+        return 1
 
     result_queue: queue.Queue = queue.Queue()
     state = {"closing": False, "backend": None, "ready": False}

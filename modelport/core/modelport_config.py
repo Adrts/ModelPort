@@ -6,7 +6,6 @@ import re
 from typing import Any
 
 from .enrich import apply_overrides, validate_overrides
-from .heuristics import pretty_model_name
 from .targets import PROTOCOL_VALUES, default_agent_options
 from .util import (
     UserError,
@@ -127,7 +126,7 @@ def _normalize_model(raw, provider_id, warnings):
         warnings.append(f"{provider_id}: 模型缺少 id，已跳过。")
         return None
     raw_name = raw.get("name")
-    name = js_trim("" if raw_name is None else raw_name) or pretty_model_name(model_id)
+    name = js_trim("" if raw_name is None else raw_name) or model_id
     context_window = clamp_int(raw.get("contextWindow"), min_value=1000, max_value=20_000_000, fallback=None)
     output = clamp_int(raw.get("maxOutput"), min_value=128, max_value=20_000_000, fallback=None)
     max_output = (
@@ -344,7 +343,7 @@ def _config_model_from_state(model):
     output_modalities = modalities.get("output") if isinstance(modalities.get("output"), list) else None
     result = {
         "id": model.get("id"),
-        "name": model.get("displayName") or pretty_model_name(model.get("id")),
+        "name": model.get("displayName") or model.get("id"),
     }
     if model.get("contextWindow") is not None:
         result["contextWindow"] = model["contextWindow"]
@@ -422,7 +421,7 @@ def config_from_state(state):
 
 
 def state_from_config(config):
-    normalized = (
+    normalized: dict[str, Any] = (
         config
         if js_truthy(config.get("$schema")) and config.get("version") == CONFIG_VERSION and not isinstance(config.get("version"), bool)
         else normalize_config(config)["config"]
@@ -464,7 +463,7 @@ def state_from_config(config):
             models.append(
                 {
                     "id": model["id"],
-                    "displayName": model.get("name") or pretty_model_name(model["id"]),
+                    "displayName": model.get("name") or model["id"],
                     "displayNameSource": "config",
                     "type": "chat",
                     "canonicalId": model["id"],

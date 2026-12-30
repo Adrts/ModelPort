@@ -1,7 +1,7 @@
 """Protocol metadata shared by core, targets and adapters."""
 from __future__ import annotations
 
-PROTOCOLS = {
+PROTOCOLS: dict[str, dict[str, str]] = {
     "openai-chat": {
         "id": "openai-chat",
         "label": "OpenAI Chat Completions",

@@ -9,6 +9,8 @@ import threading
 import time
 import uuid
 
+from typing import Any
+
 from .adapters import adapters, get_adapter
 from .adapters.shared import PROTOCOLS, env_var_name
 from .capability_modes import apply_capability_modes, normalize_capability_modes
@@ -163,7 +165,7 @@ class Planner:
     def list_targets(self):
         return target_summaries(self.home, self.env, self.paths)
 
-    def _entry_for(self, connection, model_ids, reasoning_mode="follow", capability_modes=None):
+    def _entry_for(self, connection, model_ids, reasoning_mode="follow", capability_modes=None) -> dict[str, Any] | None:
         wanted = set(model_ids)
         models = []
         overrides = connection.get("overrides") or {}

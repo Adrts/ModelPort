@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from .util import is_finite_number, is_js_integer, js_items, js_json_string, js_number_to_string, js_str
 
@@ -91,7 +92,7 @@ def _find_entry(lines):
     return None
 
 
-def _find_child_block(lines, start, end, key, indent):
+def _find_child_block(lines, start, end, key, indent) -> dict[str, Any] | None:
     for i in range(start, end):
         if _indent_of(lines[i]) != indent:
             continue
