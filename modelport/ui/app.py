@@ -59,8 +59,6 @@ def normalize_limits(raw) -> dict:
     return {
         "maxOutput": max_out,
         "maxContext": max_ctx,
-        "contextMode": "window" if raw.get("contextMode") == "window" else "input",
-        "contextIncludesOutput": raw.get("contextIncludesOutput", True) is not False,
     }
 
 

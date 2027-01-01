@@ -177,7 +177,7 @@ class ConfigDialog(BaseDialog):
         hbar.grid(row=1, column=0, sticky="ew")
         text = loaded.get("text") or (
             '{\n  "$schema": "./modelport.schema.json",\n  "version": 2,\n  "providers": [],\n'
-            '  "limits": { "maxOutput": 0, "maxContext": 0, "contextMode": "input", "contextIncludesOutput": true },\n'
+            '  "limits": { "maxOutput": 0, "maxContext": 0 },\n'
             '  "selection": {},\n  "agents": {}\n}\n'
         )
         self.editor.insert("1.0", text)

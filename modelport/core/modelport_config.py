@@ -34,8 +34,6 @@ CONFIG_SCHEMA_REF = f"./{SCHEMA_FILENAME}"
 DEFAULT_LIMITS = {
     "maxOutput": 0,
     "maxContext": 0,
-    "contextMode": "input",
-    "contextIncludesOutput": True,
 }
 
 _MAX_LIMIT_TOKENS = 20_000_000
@@ -74,10 +72,6 @@ def normalize_limits(input_value=None, warnings=None):
     context_cap = js_number(input_value.get("maxContext"))
     if is_finite_number(context_cap) and context_cap >= 0:
         limits["maxContext"] = min(js_round(context_cap), _MAX_LIMIT_TOKENS)
-    if input_value.get("contextMode") in ("input", "window"):
-        limits["contextMode"] = input_value["contextMode"]
-    if isinstance(input_value.get("contextIncludesOutput"), bool):
-        limits["contextIncludesOutput"] = input_value["contextIncludesOutput"]
     return limits
 
 
