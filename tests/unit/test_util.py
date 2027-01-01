@@ -5,6 +5,8 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -15,7 +17,7 @@ from modelport.core.cap_badges import capability_badges
 from modelport.core.capability_modes import apply_capability_modes, normalize_capability_modes
 from modelport.core.diff import unified_diff
 from modelport.core.discovery import make_headers
-from modelport.core.enrich import enrich_model
+from modelport.core.enrich import apply_overrides, enrich_model
 from modelport.core.modelport_config import normalize_config, normalize_limits, state_from_config
 from modelport.core.paths import config_paths
 from modelport.core.reasoning_mode import apply_reasoning_mode, normalize_reasoning_mode
@@ -31,6 +33,17 @@ from modelport.core.util import (
 )
 from modelport.core.yaml import parse_yaml, stringify_yaml
 from modelport.core.yaml_edit import update_dsh_providers, yaml_scalar
+from modelport.ui.dialogs import ModelDialog
+from modelport.ui.page_targets import TargetsMixin
+from modelport.ui.util import (
+    EXPORT_CONTEXT_PRESETS,
+    EXPORT_OUTPUT_PRESETS,
+    MODEL_CONTEXT_PRESETS,
+    MODEL_OUTPUT_PRESETS,
+    build_model_limit_preview,
+    match_token_preset,
+    preset_labels,
+)
 
 
 class UtilTests(unittest.TestCase):
@@ -688,6 +701,240 @@ class UtilTests(unittest.TestCase):
             self.assertEqual(custom["vscode"]["config"], os.path.join(appdata, "Code", "User", "chatLanguageModels.json"))
             outside = config_paths(home, {"APPDATA": os.path.abspath("C:/OutsideAppData")})
             self.assertTrue(outside["vscode"]["config"].startswith(home))
+
+
+class _FakeVar:
+    def __init__(self, value: Any = ""):
+        self.value = value
+        self.listeners: list[Any] = []
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+        for callback in list(self.listeners):
+            callback()
+
+    def trace_add(self, _mode, callback):
+        self.listeners.append(callback)
+
+
+class _FakeWidget:
+    def __init__(self, text="", style=""):
+        self.options = {"text": text, "style": style}
+
+    def configure(self, **kwargs):
+        self.options.update(kwargs)
+
+    def cget(self, key):
+        return self.options.get(key)
+
+
+class TokenPresetTests(unittest.TestCase):
+    def _make_model_dialog(self, ctx="", out="", limits=None):
+        dialog = cast(Any, ModelDialog.__new__(ModelDialog))
+        dialog.context_var = _FakeVar(ctx)
+        dialog.output_var = _FakeVar(out)
+        dialog.name_var = _FakeVar("Demo Model")
+        dialog.vision_var = _FakeVar(True)
+        dialog.reasoning_var = _FakeVar(False)
+        dialog.tools_var = _FakeVar(True)
+        dialog.limit_note_label = _FakeWidget()
+        dialog.result_label = _FakeWidget()
+        for attr in ("save_btn", "reset_btn", "chat_btn", "vision_btn"):
+            setattr(dialog, attr, _FakeWidget())
+        dialog.model_id = "m1"
+        dialog.connection = {"id": "c1", "overrides": {}}
+        dialog._busy = False
+        dialog.closed = False
+        dialog.close = lambda: setattr(dialog, "closed", True)
+        requests: list[tuple[str, dict]] = []
+        edited: list[tuple[str, str]] = []
+
+        def fake_put(url, body):
+            requests.append((url, body))
+            return {"status": 200}
+
+        dialog.app = SimpleNamespace(
+            limits=limits if limits is not None else {"maxContext": 0, "maxOutput": 0},
+            api=SimpleNamespace(put=fake_put),
+            run_async=lambda work, ok, _fail: ok(work()),
+            after_model_edited=lambda mid, msg: edited.append((mid, msg)),
+        )
+        dialog.context_var.trace_add("write", dialog._refresh_limit_note)
+        dialog.output_var.trace_add("write", dialog._refresh_limit_note)
+        dialog._refresh_limit_note()
+        return dialog, requests, edited
+
+    def _make_targets_mixin(self):
+        mixer = cast(Any, TargetsMixin.__new__(TargetsMixin))
+        mixer.limits = {"maxContext": 0, "maxOutput": 0, "contextMode": "input", "contextIncludesOutput": True}
+        mixer.max_context_var = _FakeVar("")
+        mixer.max_output_var = _FakeVar("")
+        mixer.max_context_entry = object()
+        mixer.max_output_entry = object()
+        mixer.context_preview = _FakeWidget()
+        mixer.max_preview = _FakeWidget()
+        mixer.reasoning_mode = "on"
+        mixer.capability_modes = {"vision": "follow", "tools": "on"}
+        mixer._reasoning_var = _FakeVar("开启")
+        mixer._vision_var = _FakeVar("跟随")
+        mixer._tools_var = _FakeVar("开启")
+        focus_box = {"current": None}
+        mixer.root = SimpleNamespace(focus_get=lambda: focus_box["current"])
+        changed: list[bool] = []
+        mixer.handle_options_changed = lambda refresh_models=False: changed.append(bool(refresh_models))
+        mixer._refresh_context_preview()
+        mixer._refresh_max_preview()
+        return mixer, focus_box, changed
+
+    def test_preset_lists_have_valid_bounds_and_sorted_tiers(self):
+        self.assertIsNone(MODEL_CONTEXT_PRESETS[0][1])
+        self.assertIsNone(MODEL_OUTPUT_PRESETS[0][1])
+        for presets, low, high in (
+            (MODEL_CONTEXT_PRESETS[1:], 1000, 20_000_000),
+            (MODEL_OUTPUT_PRESETS[1:], 128, 20_000_000),
+        ):
+            values = [value for _label, value in presets if value is not None]
+            self.assertTrue(all(low <= v <= high for v in values))
+            self.assertEqual(values, sorted(set(values)))
+        for presets in (EXPORT_CONTEXT_PRESETS, EXPORT_OUTPUT_PRESETS):
+            self.assertEqual(presets[0], ("不限制", 0))
+            values = [value for _label, value in presets[1:]]
+            self.assertTrue(all(0 < v <= 20_000_000 for v in values))
+            self.assertEqual(values, sorted(set(values)))
+        for presets in (MODEL_CONTEXT_PRESETS, MODEL_OUTPUT_PRESETS, EXPORT_CONTEXT_PRESETS, EXPORT_OUTPUT_PRESETS):
+            self.assertEqual(len(preset_labels(presets)), len({label for label, _ in presets}))
+
+    def test_match_token_preset_maps_labels_exactly(self):
+        self.assertEqual(match_token_preset(MODEL_CONTEXT_PRESETS, " 128K · 131,072 "), (True, 131072))
+        self.assertEqual(match_token_preset(MODEL_CONTEXT_PRESETS, "跟随提供商"), (True, None))
+        self.assertEqual(match_token_preset(EXPORT_CONTEXT_PRESETS, "不限制"), (True, 0))
+        self.assertEqual(match_token_preset(MODEL_OUTPUT_PRESETS, "999K"), (False, None))
+
+    def test_build_model_limit_preview_formats_caps_and_provider_fallback(self):
+        self.assertEqual(
+            build_model_limit_preview(131072, 8192, 0, 0),
+            "导出限制预览：上下文 131,072 / 输出 8,192",
+        )
+        capped = build_model_limit_preview(200000, 32768, 131072, 16384)
+        self.assertIn("上下文 131,072 ↓", capped)
+        self.assertIn("输出 16,384 ↓", capped)
+        self.assertIn("截断", capped)
+        fallback = build_model_limit_preview(None, None, 131072, 0)
+        self.assertIn("上下文 提供商原值（上限 131,072）", fallback)
+        self.assertIn("输出 提供商原值", fallback)
+
+    def test_model_dialog_live_preview_refreshes_on_input_and_preset(self):
+        dialog, _requests, _edited = self._make_model_dialog(
+            ctx="131072", out="8192", limits={"maxContext": 100000, "maxOutput": 0}
+        )
+        self.assertIn("上下文 100,000 ↓", dialog.limit_note_label.cget("text"))
+        self.assertIn("输出 8,192", dialog.limit_note_label.cget("text"))
+
+        dialog.context_var.set("65536")
+        self.assertIn("上下文 65,536", dialog.limit_note_label.cget("text"))
+        self.assertEqual(dialog.limit_note_label.cget("style"), "CardFaint.TLabel")
+
+        dialog.context_var.set("128K · 131,072")
+        ModelDialog._apply_model_preset(dialog.context_var, MODEL_CONTEXT_PRESETS)
+        self.assertEqual(dialog.context_var.get(), "131072")
+
+        dialog.context_var.set("跟随提供商")
+        ModelDialog._apply_model_preset(dialog.context_var, MODEL_CONTEXT_PRESETS)
+        self.assertEqual(dialog.context_var.get(), "")
+        self.assertIn("提供商原值", dialog.limit_note_label.cget("text"))
+
+        dialog.context_var.set("abc")
+        self.assertEqual(dialog.limit_note_label.cget("style"), "CardWarn.TLabel")
+        self.assertIn("必须是整数", dialog.limit_note_label.cget("text"))
+
+        dialog.context_var.set("32768")
+        dialog.output_var.set("65536")
+        self.assertEqual(dialog.limit_note_label.cget("style"), "CardDanger.TLabel")
+        self.assertIn("最大输出超过上下文窗口", dialog.limit_note_label.cget("text"))
+
+    def test_model_dialog_save_omits_blank_fields_instead_of_writing_null(self):
+        dialog, requests, edited = self._make_model_dialog(ctx="", out="")
+        dialog._save()
+        self.assertEqual(len(requests), 1)
+        _url, body = requests[0]
+        patch = body["overrides"]["m1"]
+        self.assertNotIn("contextWindow", patch)
+        self.assertNotIn("maxOutput", patch)
+        provider_model = {"id": "m1", "contextWindow": 200000, "maxOutput": 8192}
+        effective = apply_overrides(provider_model, patch)
+        self.assertEqual(effective["contextWindow"], 200000)
+        self.assertEqual(effective["maxOutput"], 8192)
+        self.assertEqual(len(edited), 1)
+
+    def test_model_dialog_save_accepts_commas_and_presets_and_blocks_output_above_context(self):
+        dialog, requests, _edited = self._make_model_dialog(ctx="65,536", out="8,192")
+        dialog._save()
+        patch = requests[0][1]["overrides"]["m1"]
+        self.assertEqual(patch["contextWindow"], 65536)
+        self.assertEqual(patch["maxOutput"], 8192)
+
+        dialog.closed = False
+        dialog._busy = False
+        dialog.context_var.set("32,768")
+        dialog.output_var.set("65,536")
+        dialog._save()
+        self.assertEqual(len(requests), 1)
+        self.assertIn("不能超过上下文窗口", dialog.result_label.cget("text"))
+        self.assertFalse(dialog._busy)
+
+        dialog.output_var.set("4,096")
+        with self.assertRaises(ValueError):
+            ModelDialog._parse_optional_int("500", "上下文 tokens", 1000, 20_000_000)
+
+    def test_targets_limit_commit_supports_presets_blank_commas_and_invalid_revert(self):
+        mixer, focus_box, changed = self._make_targets_mixin()
+
+        mixer.max_context_var.set("128K · 131,072")
+        mixer._commit_max_context()
+        self.assertEqual(mixer.limits["maxContext"], 131072)
+        self.assertEqual(mixer.max_context_var.get(), "131,072")
+        self.assertEqual(mixer.context_preview.cget("text"), "≤ 131,072")
+        self.assertEqual(changed, [True])
+
+        mixer.max_context_var.set("不限制")
+        mixer._commit_max_context()
+        self.assertEqual(mixer.limits["maxContext"], 0)
+        self.assertEqual(mixer.max_context_var.get(), "")
+        self.assertEqual(mixer.context_preview.cget("text"), "不限制")
+
+        mixer.max_context_var.set("65,536")
+        mixer._commit_max_context()
+        self.assertEqual(mixer.limits["maxContext"], 65536)
+        self.assertEqual(mixer.max_context_var.get(), "65,536")
+
+        mixer.max_context_var.set("abc")
+        mixer._commit_max_context()
+        self.assertEqual(mixer.limits["maxContext"], 65536)
+        self.assertEqual(mixer.max_context_var.get(), "65,536")
+
+        mixer.max_output_var.set("16K · 16,384")
+        mixer._commit_max_output()
+        self.assertEqual(mixer.limits["maxOutput"], 16384)
+        self.assertEqual(mixer.max_output_var.get(), "16,384")
+        self.assertEqual(mixer.max_preview.cget("text"), "≤ 16,384")
+
+        mixer.max_output_var.set("0")
+        mixer._commit_max_output()
+        self.assertEqual(mixer.limits["maxOutput"], 0)
+        self.assertEqual(mixer.max_output_var.get(), "")
+
+        focus_box["current"] = mixer.max_context_entry
+        mixer.max_context_var.set("12")
+        mixer.limits["maxContext"] = 131072
+        mixer._sync_limits_ui()
+        self.assertEqual(mixer.max_context_var.get(), "12")
+
+        focus_box["current"] = None
+        mixer._sync_limits_ui()
+        self.assertEqual(mixer.max_context_var.get(), "131,072")
 
 
 if __name__ == "__main__":

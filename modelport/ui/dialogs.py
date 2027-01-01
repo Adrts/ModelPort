@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import tkinter as tk
 from tkinter import messagebox, ttk
-from typing import Literal
+from typing import Any, Literal
 
 from . import theme
 from .theme import (
@@ -25,14 +25,26 @@ from .theme import (
     card,
     combo,
     danger_button,
+    editable_combo,
     entry,
     font,
     mono,
-    px,
     primary_button,
+    px,
     secondary_button,
 )
-from .util import copy_to_clipboard, format_size, format_time, format_tokens
+from .util import (
+    MODEL_CONTEXT_PRESETS,
+    MODEL_OUTPUT_PRESETS,
+    build_model_limit_preview,
+    copy_to_clipboard,
+    format_size,
+    format_time,
+    format_tokens,
+    match_token_preset,
+    preset_labels,
+)
+
 
 class BaseDialog:
     def __init__(self, app, title: str, width: int, height: int, resizable=True):
@@ -844,17 +856,33 @@ class ModelDialog(BaseDialog):
         inner.grid_columnconfigure(1, weight=1, uniform="mf")
         inner.grid_columnconfigure(2, weight=1, uniform="mf")
 
-        def field(col, title, var, width=16):
+        def field(col, title, var, width=16, presets: list[tuple[str, int | None]] | None = None, tip=""):
             box = ttk.Frame(inner, style="Card.TFrame")
             box.grid(row=0, column=col, sticky="ew", padx=(0, px(10) if col < 2 else 0))
             ttk.Label(box, text=title, style="CardMuted.TLabel").pack(anchor="w")
-            widget = entry(box, var, width=width)
+            if presets is None:
+                widget = entry(box, var, width=width)
+            else:
+                widget = editable_combo(box, var, preset_labels(presets), width=width)
+                widget.bind(
+                    "<<ComboboxSelected>>",
+                    lambda _e, v=var, p=presets: self._apply_model_preset(v, p),
+                    add="+",
+                )
             widget.pack(fill="x", pady=(px(3), 0))
+            if tip:
+                Tooltip(widget, tip)
             return widget
 
         field(0, "显示名称", self.name_var)
-        field(1, "上下文 tokens", self.context_var)
-        field(2, "最大输出", self.output_var)
+        field(
+            1, "上下文 tokens（总窗口）", self.context_var, presets=MODEL_CONTEXT_PRESETS,
+            tip="模型总上下文窗口（输入+输出），非纯输入。可选常用档位或直接输入整数（1,000~20,000,000）；留空或选「跟随提供商」表示不覆盖此项。",
+        )
+        field(
+            2, "最大输出", self.output_var, presets=MODEL_OUTPUT_PRESETS,
+            tip="单次最大输出 tokens（128~20,000,000）。可选常用档位或直接输入；留空或选「跟随提供商」表示不覆盖此项。",
+        )
 
         caps = ttk.Frame(inner, style="Card.TFrame")
         caps.grid(row=1, column=0, columnspan=3, sticky="w", pady=(px(10), px(4)))
@@ -875,46 +903,13 @@ class ModelDialog(BaseDialog):
             ).grid(row=row_idx, column=0, columnspan=3, sticky="w", pady=(px(8), 0))
             row_idx += 1
 
-        raw_ctx = model.get("contextWindow")
-        try:
-            ctx_val_int = int(raw_ctx) if raw_ctx is not None else None
-        except (TypeError, ValueError):
-            ctx_val_int = None
-        ctx_cap = int(app.limits.get("maxContext") or 0)
-        if ctx_val_int is None:
-            ctx_effective = ctx_cap if ctx_cap > 0 else None
-            ctx_capped = False
-        elif ctx_cap > 0 and ctx_val_int > ctx_cap:
-            ctx_effective, ctx_capped = ctx_cap, True
-        else:
-            ctx_effective, ctx_capped = ctx_val_int, False
-        out_val = model.get("maxOutput")
-        cap = int(app.limits.get("maxOutput") or 0)
-        try:
-            out_val_int = int(out_val) if out_val is not None else None
-        except (TypeError, ValueError):
-            out_val_int = None
-        if out_val_int is None:
-            effective = cap if cap > 0 else None
-            capped = False
-        elif cap > 0 and out_val_int > cap:
-            effective, capped = cap, True
-        else:
-            effective, capped = out_val_int, False
-        notes = (
-            f"导出限制：上下文 {format_tokens(ctx_effective)}" + (" ↓" if ctx_capped else "")
-            + f" / 输出 {format_tokens(effective)}" + (" ↓" if capped else "")
+        self.limit_note_label = ttk.Label(
+            inner, text="", style="CardFaint.TLabel", wraplength=px(580), justify="left", anchor="w",
         )
-        cut_notes = []
-        if ctx_capped:
-            cut_notes.append(f"上下文按上限 {format_tokens(ctx_cap)} 截断")
-        if capped:
-            cut_notes.append(f"输出按上限 {format_tokens(cap)} 截断")
-        if cut_notes:
-            notes += "（" + "；".join(cut_notes) + "）"
-        ttk.Label(inner, text=notes, style="CardFaint.TLabel", wraplength=px(540)).grid(
-            row=row_idx, column=0, columnspan=3, sticky="w", pady=(px(8), 0)
-        )
+        self.limit_note_label.grid(row=row_idx, column=0, columnspan=3, sticky="ew", pady=(px(8), 0))
+        self.context_var.trace_add("write", self._refresh_limit_note)
+        self.output_var.trace_add("write", self._refresh_limit_note)
+        self._refresh_limit_note()
 
         self.result_label = tk.Label(
             inner, text="", font=font(9), bg=CARD, fg=MUTED, anchor="w", justify="left", wraplength=px(540),
@@ -947,8 +942,53 @@ class ModelDialog(BaseDialog):
                 pass
 
     @staticmethod
+    def _apply_model_preset(var, presets):
+        matched, value = match_token_preset(presets, var.get())
+        if matched:
+            var.set("" if value is None else str(value))
+
+    @staticmethod
+    def _preview_int(text, min_value, max_value):
+        raw = text.strip().replace(",", "")
+        if not raw:
+            return None, ""
+        try:
+            number = int(raw)
+        except ValueError:
+            return None, "必须是整数"
+        if number < min_value or number > max_value:
+            return None, f"需在 {format_tokens(min_value)}~{format_tokens(max_value)} 之间"
+        return number, ""
+
+    def _refresh_limit_note(self, *_args):
+        ctx_val, ctx_err = self._preview_int(self.context_var.get(), 1000, 20_000_000)
+        out_val, out_err = self._preview_int(self.output_var.get(), 128, 20_000_000)
+        errors = []
+        if ctx_err:
+            errors.append(f"上下文 {ctx_err}")
+        if out_err:
+            errors.append(f"最大输出 {out_err}")
+        if errors:
+            self.limit_note_label.configure(
+                text="输入提示：" + "；".join(errors) + "（留空表示跟随提供商）",
+                style="CardWarn.TLabel",
+            )
+            return
+        ctx_cap = int(self.app.limits.get("maxContext") or 0)
+        out_cap = int(self.app.limits.get("maxOutput") or 0)
+        text = build_model_limit_preview(ctx_val, out_val, ctx_cap, out_cap)
+        if ctx_val is not None and out_val is not None and out_val > ctx_val:
+            text += (
+                "；最大输出超过上下文窗口，请调低后再保存"
+                f"（否则会被压至 {format_tokens(max(1024, ctx_val // 2))}）"
+            )
+            self.limit_note_label.configure(text=text, style="CardDanger.TLabel")
+            return
+        self.limit_note_label.configure(text=text, style="CardFaint.TLabel")
+
+    @staticmethod
     def _parse_optional_int(text, name, min_value, max_value):
-        value = text.strip()
+        value = text.strip().replace(",", "")
         if not value:
             return None
         try:
@@ -963,17 +1003,28 @@ class ModelDialog(BaseDialog):
         if self._busy or self.closed:
             return
         try:
-            patch = {
-                "displayName": self.name_var.get().strip(),
-                "contextWindow": self._parse_optional_int(self.context_var.get(), "上下文 tokens", 1000, 20_000_000),
-                "maxOutput": self._parse_optional_int(self.output_var.get(), "最大输出", 128, 20_000_000),
-                "vision": self.vision_var.get(),
-                "reasoning": self.reasoning_var.get(),
-                "tools": self.tools_var.get(),
-            }
+            ctx = self._parse_optional_int(self.context_var.get(), "上下文 tokens", 1000, 20_000_000)
+            out = self._parse_optional_int(self.output_var.get(), "最大输出", 128, 20_000_000)
         except ValueError as exc:
             self.result_label.configure(text=str(exc), fg=DANGER)
             return
+        if ctx is not None and out is not None and out > ctx:
+            self.result_label.configure(
+                text=f"最大输出（{format_tokens(out)}）不能超过上下文窗口（{format_tokens(ctx)}），请调整后再保存。",
+                fg=DANGER,
+            )
+            return
+        display_name = self.name_var.get().strip()
+        patch: dict[str, Any] = {
+            "displayName": display_name,
+            "vision": self.vision_var.get(),
+            "reasoning": self.reasoning_var.get(),
+            "tools": self.tools_var.get(),
+        }
+        if ctx is not None:
+            patch["contextWindow"] = ctx
+        if out is not None:
+            patch["maxOutput"] = out
         overrides = json.loads(json.dumps(self.connection.get("overrides") or {}))
         overrides[self.model_id] = patch
         self._set_busy(True)
@@ -982,7 +1033,7 @@ class ModelDialog(BaseDialog):
         def ok(_result):
             if not self.closed:
                 self.close()
-            self.app.after_model_edited(self.model_id, "能力值已保存：" + (patch.get("displayName") or self.model_id))
+            self.app.after_model_edited(self.model_id, "能力值已保存：" + (display_name or self.model_id))
 
         def fail(exc):
             if self.closed:

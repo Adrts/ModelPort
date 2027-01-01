@@ -168,6 +168,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 - 可覆盖字段：`displayName`、`contextWindow`、`maxOutput`、`vision`、`reasoning`、`tools`。
 - 覆盖值写入 `connection.overrides[modelId]`；原始值保留在 `baseModels`，`state_from_config` 恢复时以 `baseModels` 为基底再应用覆盖项。
 - 前端「模型能力」对话框保存时提交完整覆盖对象；「恢复自动」删除该模型的覆盖键。
+- 弹窗的上下文（总窗口）与最大输出使用可编辑下拉框（常用档位预设在 `ui/util.py`），支持手输逗号分隔整数；留空（或选「跟随提供商」）时保存逻辑从该模型的 patch 中省略对应 key（不写 `null`），只恢复该字段跟随提供商原值而不影响其它覆盖项；若两者均填写且 `maxOutput > contextWindow`，前端拦截保存并提示，避免后端静默压到上下文的一半。「导出限制预览」提示随输入实时刷新。导出限制页的「上下文上限 / 输出上限」同样为可编辑下拉框，选中档位即提交，0、留空或「不限制」均表示不限制。
 
 ### 5.3 计划生成（`planner.create_plan`）
 

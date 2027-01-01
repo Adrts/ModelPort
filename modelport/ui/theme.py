@@ -280,12 +280,26 @@ def combo(parent, textvariable, values, width=18, **kwargs):
     widget = ttk.Combobox(
         parent, textvariable=textvariable, values=list(values), state="readonly", width=width, **kwargs
     )
+    _bind_combo_cleanup(widget)
+    return widget
 
+
+def editable_combo(parent, textvariable, values, width=18, **kwargs):
+    kwargs.setdefault("exportselection", False)
+    kwargs.setdefault("state", "normal")
+    widget = ttk.Combobox(parent, textvariable=textvariable, values=list(values), width=width, **kwargs)
+    _bind_combo_cleanup(widget, move_focus=False)
+    return widget
+
+
+def _bind_combo_cleanup(widget, move_focus=True):
     def _drop_highlight():
         try:
             widget.selection_clear()
         except tk.TclError:
             pass
+        if not move_focus:
+            return
         try:
             if widget.focus_get() is not widget:
                 return

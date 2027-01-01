@@ -16,13 +16,20 @@ from .theme import (
     Tooltip,
     card,
     combo,
+    editable_combo,
     entry,
     font,
-    px,
     primary_button,
+    px,
     secondary_button,
 )
-from .util import format_tokens
+from .util import (
+    EXPORT_CONTEXT_PRESETS,
+    EXPORT_OUTPUT_PRESETS,
+    format_tokens,
+    match_token_preset,
+    preset_labels,
+)
 
 REASONING_OPTIONS = [("跟随", "follow"), ("开启", "on"), ("关闭", "off")]
 CAP_OPTIONS = [("跟随", "follow"), ("开启", "on"), ("关闭", "off")]
@@ -70,7 +77,7 @@ class TargetsMixin:
         lhead.grid(row=0, column=0, sticky="ew")
         tk.Label(lhead, text="导出限制", font=font(10, True), bg=CARD, fg=TEXT).pack(side="left")
         tk.Label(
-            lhead, text="0 表示不限制；能力调整仅影响导出结果。",
+            lhead, text="0 或留空表示不限制；可直接输入或下拉选档位，仅影响导出结果。",
             font=font(8), bg=CARD, fg=FAINT,
         ).pack(side="right")
 
@@ -95,17 +102,31 @@ class TargetsMixin:
 
         row, self.context_preview = field_cell(0, "上下文上限", preview=True)
         self.max_context_var = tk.StringVar()
-        self.max_context_entry = entry(row, self.max_context_var, width=10)
+        self.max_context_entry = editable_combo(
+            row, self.max_context_var, preset_labels(EXPORT_CONTEXT_PRESETS), width=12
+        )
         self.max_context_entry.pack(side="left", fill="x", expand=True)
         self.max_context_entry.bind("<FocusOut>", self._commit_max_context)
         self.max_context_entry.bind("<Return>", self._commit_max_context)
+        self.max_context_entry.bind("<<ComboboxSelected>>", self._commit_max_context, add="+")
+        Tooltip(
+            self.max_context_entry,
+            "上下文（总窗口）统一上限。可下拉选常用档位或直接输入 tokens（支持逗号），0 或留空表示不限制。",
+        )
 
         row, self.max_preview = field_cell(1, "输出上限", preview=True)
         self.max_output_var = tk.StringVar()
-        self.max_output_entry = entry(row, self.max_output_var, width=10)
+        self.max_output_entry = editable_combo(
+            row, self.max_output_var, preset_labels(EXPORT_OUTPUT_PRESETS), width=12
+        )
         self.max_output_entry.pack(side="left", fill="x", expand=True)
         self.max_output_entry.bind("<FocusOut>", self._commit_max_output)
         self.max_output_entry.bind("<Return>", self._commit_max_output)
+        self.max_output_entry.bind("<<ComboboxSelected>>", self._commit_max_output, add="+")
+        Tooltip(
+            self.max_output_entry,
+            "最大输出统一上限。可下拉选常用档位或直接输入 tokens（支持逗号），0 或留空表示不限制。",
+        )
 
         row, _ = field_cell(2, "推理能力")
         self._reasoning_var = tk.StringVar(value="开启")
@@ -300,7 +321,7 @@ class TargetsMixin:
             number = int(value or 0)
         except (TypeError, ValueError):
             number = 0
-        return str(number) if number > 0 else ""
+        return f"{number:,}" if number > 0 else ""
 
     def _sync_limits_ui(self):
         focus = None
@@ -335,16 +356,22 @@ class TargetsMixin:
         if self.max_preview is not None:
             self.max_preview.configure(text=(f"≤ {format_tokens(cap)}" if cap > 0 else "不限制"))
 
-    def _commit_limit(self, key, var, refresh):
-        raw = var.get().strip().replace(",", "")
-        try:
-            value = int(raw) if raw else 0
-        except ValueError:
-            var.set(self._limit_text(self.limits.get(key)))
-            refresh()
-            return
+    def _commit_limit(self, key, var, refresh, presets):
+        raw = var.get().strip()
+        matched, preset_val = match_token_preset(presets, raw)
+        if matched and preset_val is not None:
+            value = preset_val
+        elif raw in ("", "不限制"):
+            value = 0
+        else:
+            try:
+                value = int(raw.replace(",", ""))
+            except ValueError:
+                var.set(self._limit_text(self.limits.get(key)))
+                refresh()
+                return
         value = max(0, min(value, 20_000_000))
-        desired = str(value) if value > 0 else ""
+        desired = self._limit_text(value)
         if var.get() != desired:
             var.set(desired)
         if value != int(self.limits.get(key) or 0):
@@ -355,10 +382,14 @@ class TargetsMixin:
         refresh()
 
     def _commit_max_context(self, _event=None):
-        self._commit_limit("maxContext", self.max_context_var, self._refresh_context_preview)
+        self._commit_limit(
+            "maxContext", self.max_context_var, self._refresh_context_preview, EXPORT_CONTEXT_PRESETS
+        )
 
     def _commit_max_output(self, _event=None):
-        self._commit_limit("maxOutput", self.max_output_var, self._refresh_max_preview)
+        self._commit_limit(
+            "maxOutput", self.max_output_var, self._refresh_max_preview, EXPORT_OUTPUT_PRESETS
+        )
 
     def _commit_mode_label(self, var, options, handler):
         code = next((c for text, c in options if text == var.get()), options[0][1])
