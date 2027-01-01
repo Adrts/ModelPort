@@ -6,6 +6,10 @@ from pathlib import Path
 
 APP_NAME = "ModelPort"
 APP_VERSION = "0.3.2"
+APP_DESCRIPTION = "本地桌面工具，把任意模型提供商接入多个 AI 编程助手。"
+APP_AUTHOR = "Adrts"
+APP_LICENSE = "GPL-3.0-or-later"
+APP_HOMEPAGE = "https://github.com/Adrts/ModelPort"
 __version__ = APP_VERSION
 
 

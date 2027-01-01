@@ -7,7 +7,15 @@ import re
 import sys
 import threading
 
-from modelport import APP_NAME, APP_VERSION, resource_path
+from modelport import (
+    APP_AUTHOR,
+    APP_DESCRIPTION,
+    APP_HOMEPAGE,
+    APP_LICENSE,
+    APP_NAME,
+    APP_VERSION,
+    resource_path,
+)
 from modelport.core.adapters.shared import PROTOCOLS
 from modelport.core.discovery import discover_models, probe_model
 from modelport.core.enrich import apply_overrides, validate_overrides
@@ -268,6 +276,10 @@ def create_core():
                 "app": {
                     "name": APP_NAME,
                     "version": APP_VERSION,
+                    "description": APP_DESCRIPTION,
+                    "author": APP_AUTHOR,
+                    "license": APP_LICENSE,
+                    "homepage": APP_HOMEPAGE,
                     "home": home,
                     "dataDir": data_dir,
                     "platform": platform_name(),

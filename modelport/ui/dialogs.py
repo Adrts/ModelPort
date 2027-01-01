@@ -6,6 +6,14 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import Any, Literal
 
+from .. import (
+    APP_AUTHOR,
+    APP_DESCRIPTION,
+    APP_HOMEPAGE,
+    APP_LICENSE,
+    APP_NAME,
+    APP_VERSION,
+)
 from . import theme
 from .theme import (
     ACCENT,
@@ -503,31 +511,72 @@ class HintsDialog(BaseDialog):
 
 
 class AboutDialog(BaseDialog):
+    PLATFORM_LABELS = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}
+
     def __init__(self, app, app_info: dict):
-        super().__init__(app, "关于 ModelPort", 560, 400)
+        super().__init__(app, "关于 ModelPort", 560, 420)
         root = ttk.Frame(self.top, style="TFrame", padding=(px(20), px(18)))
         root.pack(fill="both", expand=True)
         root.grid_rowconfigure(0, weight=1)
         root.grid_columnconfigure(0, weight=1)
         body = tk.Frame(root, bg=BG)
         body.grid(row=0, column=0, sticky="nsew")
-        ttk.Label(body, text="关于 ModelPort", style="Heading.TLabel").pack(anchor="w")
-        info = (
-            f"版本 v{app_info.get('version', '')}\n"
-            f"本地服务：{app_info.get('home', '')}\n"
-            f"数据目录：{app_info.get('dataDir', '')}\n"
-            f"运行环境：{app_info.get('runtime', '')}"
-        )
-        about = card(body, padx=14, pady=10)
-        about.pack(fill="x", pady=(px(10), px(10)))
-        ttk.Label(about, text=info, style="CardMuted.TLabel", justify="left").pack(anchor="w")
+
+        name = str(app_info.get("name") or APP_NAME)
+        ttk.Label(body, text=f"{name} · 模型港", style="Title.TLabel").pack(anchor="w")
         ttk.Label(
-            body, text="所有请求都从本机直接发往你填写的模型服务，不经过任何第三方服务器。",
-            style="Faint.TLabel", wraplength=px(500),
-        ).pack(anchor="w")
+            body,
+            text=str(app_info.get("description") or APP_DESCRIPTION),
+            style="Subtitle.TLabel",
+            wraplength=px(500),
+            justify="left",
+        ).pack(anchor="w", pady=(px(4), px(10)))
+
+        platform_raw = str(app_info.get("platform") or "")
+        platform_text = self.PLATFORM_LABELS.get(platform_raw, platform_raw)
+        runtime_text = " · ".join(
+            part for part in (platform_text, str(app_info.get("runtime") or "")) if part
+        ) or "未知"
+        self.homepage = str(app_info.get("homepage") or APP_HOMEPAGE)
+
+        rows = [
+            ("版本", f"v{app_info.get('version') or APP_VERSION}"),
+            ("作者", str(app_info.get("author") or APP_AUTHOR)),
+            ("许可证", str(app_info.get("license") or APP_LICENSE)),
+            ("项目主页", self.homepage),
+            ("运行环境", runtime_text),
+            ("数据目录", str(app_info.get("dataDir") or "")),
+        ]
+        about = card(body, padx=16, pady=12)
+        about.pack(fill="x")
+        about.grid_columnconfigure(1, weight=1)
+        for row_index, (key, value) in enumerate(rows):
+            ttk.Label(about, text=key, style="CardFaint.TLabel").grid(
+                row=row_index, column=0, sticky="nw", padx=(0, px(14)), pady=px(3)
+            )
+            ttk.Label(
+                about, text=value, style="Card.TLabel", justify="left", wraplength=px(390)
+            ).grid(row=row_index, column=1, sticky="w", pady=px(3))
+
+        ttk.Label(
+            body,
+            text="请求均从本机直发模型服务，不经过第三方服务器；密钥仅保存在本机。",
+            style="Faint.TLabel",
+            wraplength=px(500),
+            justify="left",
+        ).pack(anchor="w", pady=(px(10), 0))
+
         footer = tk.Frame(root, bg=BG)
         footer.grid(row=1, column=0, sticky="ew", pady=(px(10), 0))
         primary_button(footer, "关闭", self.close).pack(side="right")
+        if self.homepage:
+            secondary_button(footer, "复制项目主页", self._copy_homepage).pack(
+                side="right", padx=(0, px(6))
+            )
+
+    def _copy_homepage(self):
+        copy_to_clipboard(self.top, self.homepage)
+        self.app.flash_status("项目主页已复制")
 
 
 class ProviderDialog(BaseDialog):
