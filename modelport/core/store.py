@@ -19,10 +19,9 @@ def empty_state():
         "preferences": {
             "selection": {},
             "agents": {},
-            "limits": {"maxOutput": 0, "maxContext": 0, "contextMode": "input", "contextIncludesOutput": True},
+            "limits": {"maxOutput": 0, "maxContext": 0},
         },
         "settings": {
-            "backupBeforeWrite": True,
             "includeCosts": False,
         },
     }
@@ -60,7 +59,7 @@ class Store:
             prefs = {
                 "selection": {},
                 "agents": {},
-                "limits": {"maxOutput": 0, "maxContext": 0, "contextMode": "input", "contextIncludesOutput": True},
+                "limits": {"maxOutput": 0, "maxContext": 0},
             }
             if isinstance(parsed.get("preferences"), dict):
                 prefs.update(parsed["preferences"])

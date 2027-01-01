@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import tkinter as tk
 from tkinter import messagebox, ttk
-from typing import Literal
+from typing import Any, Literal
 
 from . import theme
 from .theme import (
@@ -25,14 +25,27 @@ from .theme import (
     card,
     combo,
     danger_button,
+    editable_combo,
     entry,
     font,
     mono,
-    px,
     primary_button,
+    px,
     secondary_button,
 )
-from .util import copy_to_clipboard, format_size, format_time, format_tokens
+from .util import (
+    MODEL_CONTEXT_PRESETS,
+    MODEL_OUTPUT_PRESETS,
+    build_model_limit_preview,
+    copy_to_clipboard,
+    fit_window_to_work_area,
+    format_size,
+    format_time,
+    format_tokens,
+    match_token_preset,
+    preset_labels,
+)
+
 
 class BaseDialog:
     def __init__(self, app, title: str, width: int, height: int, resizable=True):
@@ -164,7 +177,7 @@ class ConfigDialog(BaseDialog):
         hbar.grid(row=1, column=0, sticky="ew")
         text = loaded.get("text") or (
             '{\n  "$schema": "./modelport.schema.json",\n  "version": 2,\n  "providers": [],\n'
-            '  "limits": { "maxOutput": 0, "maxContext": 0, "contextMode": "input", "contextIncludesOutput": true },\n'
+            '  "limits": { "maxOutput": 0, "maxContext": 0 },\n'
             '  "selection": {},\n  "agents": {}\n}\n'
         )
         self.editor.insert("1.0", text)
@@ -543,18 +556,34 @@ class ProviderDialog(BaseDialog):
         root.pack(fill="both", expand=True)
         root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
-        ttk.Label(root, text="编辑提供商" if self.editing else "添加提供商", style="Title.TLabel").grid(
-            row=0, column=0, sticky="w"
-        )
-        ttk.Label(
+        self._form_title = ttk.Label(root, text="编辑提供商" if self.editing else "添加提供商", style="Title.TLabel")
+        self._form_title.grid(row=0, column=0, sticky="w")
+        self._form_subtitle = ttk.Label(
             root,
             text="更改协议或地址后会清空已发现的模型。" if self.editing
             else "填写连接信息并测试获取模型；密钥仅保存在本机。",
             style="Subtitle.TLabel", wraplength=px(560),
-        ).grid(row=1, column=0, sticky="w", pady=(px(3), px(10)))
+        )
+        self._form_subtitle.grid(row=1, column=0, sticky="w", pady=(px(3), px(10)))
 
-        form_card = card(root)
-        form_card.grid(row=2, column=0, sticky="nsew")
+        form_body = ttk.Frame(root, style="TFrame")
+        form_body.grid(row=2, column=0, sticky="nsew")
+        form_body.grid_rowconfigure(0, weight=1)
+        form_body.grid_columnconfigure(0, weight=1)
+        root.grid_rowconfigure(2, weight=1, minsize=px(80))
+
+        self._form_scroll_needed = False
+        self._form_canvas = tk.Canvas(form_body, bg=BG, highlightthickness=0, bd=0)
+        self._form_scrollbar = ttk.Scrollbar(form_body, orient="vertical", command=self._form_canvas.yview)
+        self._form_canvas.configure(yscrollcommand=self._form_scrollbar.set)
+        self._form_canvas.grid(row=0, column=0, sticky="nsew")
+
+        form_card = card(self._form_canvas)
+        self._form_card = form_card
+        self._form_canvas_item = self._form_canvas.create_window(0, 0, window=form_card, anchor="nw")
+        self._form_canvas.bind("<Configure>", self._on_form_canvas_configure, add="+")
+        form_card.bind("<Configure>", self._sync_form_scrollbar, add="+")
+
         form = ttk.Frame(form_card, style="Card.TFrame")
         form.pack(fill="x", padx=px(14), pady=px(12))
 
@@ -625,6 +654,7 @@ class ProviderDialog(BaseDialog):
 
         footer = tk.Frame(root, bg=BG)
         footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
+        self._form_footer = footer
         self.cancel_btn = secondary_button(footer, "取消", self.close)
         self.cancel_btn.pack(side="right")
         self.save_only_btn = secondary_button(footer, "仅保存", lambda: self._save(False))
@@ -644,6 +674,9 @@ class ProviderDialog(BaseDialog):
                 self.advanced_frame.pack(fill="x", pady=(px(2), px(4)), before=self.error_label)
         self._sync_chrome()
         self.top.bind("<Return>", lambda _e: self._save(True) if not self._busy else None)
+        self._bind_form_wheel(self._form_canvas)
+        for child in self._iter_widgets(form_card):
+            self._bind_form_wheel(child)
         self._resize_form()
         self.show()
         try:
@@ -651,16 +684,98 @@ class ProviderDialog(BaseDialog):
         except tk.TclError:
             pass
 
-    def _resize_form(self):
-        h = self._expanded_h if self._advanced_visible else self._collapsed_h
+    @staticmethod
+    def _iter_widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from ProviderDialog._iter_widgets(child)
+
+    def _bind_form_wheel(self, widget):
         try:
+            widget.bind("<MouseWheel>", self._on_form_mousewheel, add="+")
+        except tk.TclError:
+            pass
+
+    def _on_form_mousewheel(self, event):
+        if self._form_scroll_needed and event.delta:
+            direction = -3 if event.delta > 0 else 3
+            self._form_canvas.yview_scroll(direction, "units")
+        return "break"
+
+    def _on_form_canvas_configure(self, event):
+        self._form_canvas.itemconfigure(self._form_canvas_item, width=max(1, event.width))
+        self._sync_form_scrollbar()
+
+    def _sync_form_scrollbar(self, _event=None):
+        if not self._form_canvas.winfo_exists():
+            return
+        try:
+            canvas_w = max(1, self._form_canvas.winfo_width())
+            self._form_canvas.configure(scrollregion=(0, 0, canvas_w, self._form_card.winfo_reqheight()))
+            need = self._form_card.winfo_reqheight() > self._form_canvas.winfo_height() + 2
+            if need != self._form_scroll_needed:
+                self._form_scroll_needed = need
+                if need:
+                    self._form_scrollbar.grid(row=0, column=1, sticky="ns")
+                else:
+                    self._form_scrollbar.grid_remove()
+            if not need:
+                self._form_canvas.yview_moveto(0.0)
+        except tk.TclError:
+            pass
+
+    def _form_chrome_height(self):
+        return (
+            self._form_title.winfo_reqheight()
+            + self._form_subtitle.winfo_reqheight()
+            + px(3 + 10)
+            + self._form_footer.winfo_reqheight()
+            + px(10)
+            + px(16 * 2)
+        )
+
+    def _update_form_minsize(self, max_w=None, max_h=None):
+        try:
+            self.top.update_idletasks()
+            _wl, _wt, work_w, work_h = theme.work_area(self.top)
+            chrome_h = self._form_chrome_height()
+            min_w = max(px(420), self._form_card.winfo_reqwidth() + px(14 * 2 + 2) + px(20 * 2))
+            min_h = chrome_h + px(110)
+            cap_w = max(1, work_w - px(48)) if max_w is None else max(1, min(max_w, work_w - px(48)))
+            cap_h = max(1, work_h - px(48)) if max_h is None else max(1, min(max_h, work_h - px(48)))
+            mw = max(1, min(min_w, cap_w))
+            mh = max(1, min(min_h, cap_h))
+            self.top.minsize(int(mw), int(mh))
+        except tk.TclError:
+            pass
+
+    def _resize_form(self):
+        base_h = self._expanded_h if self._advanced_visible else self._collapsed_h
+        try:
+            self.top.update_idletasks()
+            work_left, work_top, work_w, work_h = theme.work_area(self.top)
+            side = max(1, self.top.winfo_rootx() - self.top.winfo_x())
+            top_off = max(1, self.top.winfo_rooty() - self.top.winfo_y())
+            needed_h = self._form_chrome_height() + self._form_card.winfo_reqheight()
+            desired_h = max(base_h, needed_h)
+            margin = px(16)
             rx = self.app.root.winfo_rootx()
             ry = self.app.root.winfo_rooty()
             rw = self.app.root.winfo_width()
             rh = self.app.root.winfo_height()
-            x = rx + max(0, (rw - self._dlg_w) // 2)
-            y = ry + max(0, (rh - h) // 2)
-            self.top.geometry(f"{self._dlg_w}x{h}+{x}+{y}")
+            w, h, gx, gy = fit_window_to_work_area(
+                self._dlg_w,
+                desired_h,
+                (rx, ry, rw, rh),
+                (work_left, work_top, work_w, work_h),
+                margin,
+                px(360),
+                px(240),
+                outer_insets=(side, top_off),
+            )
+            self._update_form_minsize(max_w=w, max_h=h)
+            self.top.geometry(f"{w}x{h}+{gx}+{gy}")
+            self.top.after_idle(self._sync_form_scrollbar)
         except tk.TclError:
             pass
 
@@ -702,6 +817,8 @@ class ProviderDialog(BaseDialog):
             self.key_label.configure(text="API Key")
             hint = "留空表示无鉴权端点。"
         self.key_hint.configure(text=hint)
+        if hasattr(self, "_form_canvas"):
+            self.top.after_idle(self._sync_form_scrollbar)
 
     def _apply_key_visibility(self):
         self.key_entry.configure(show="" if self.show_key_var.get() else "•")
@@ -844,17 +961,33 @@ class ModelDialog(BaseDialog):
         inner.grid_columnconfigure(1, weight=1, uniform="mf")
         inner.grid_columnconfigure(2, weight=1, uniform="mf")
 
-        def field(col, title, var, width=16):
+        def field(col, title, var, width=16, presets: list[tuple[str, int | None]] | None = None, tip=""):
             box = ttk.Frame(inner, style="Card.TFrame")
             box.grid(row=0, column=col, sticky="ew", padx=(0, px(10) if col < 2 else 0))
             ttk.Label(box, text=title, style="CardMuted.TLabel").pack(anchor="w")
-            widget = entry(box, var, width=width)
+            if presets is None:
+                widget = entry(box, var, width=width)
+            else:
+                widget = editable_combo(box, var, preset_labels(presets), width=width)
+                widget.bind(
+                    "<<ComboboxSelected>>",
+                    lambda _e, v=var, p=presets: self._apply_model_preset(v, p),
+                    add="+",
+                )
             widget.pack(fill="x", pady=(px(3), 0))
+            if tip:
+                Tooltip(widget, tip)
             return widget
 
         field(0, "显示名称", self.name_var)
-        field(1, "上下文 tokens", self.context_var)
-        field(2, "最大输出", self.output_var)
+        field(
+            1, "上下文 tokens（总窗口）", self.context_var, presets=MODEL_CONTEXT_PRESETS,
+            tip="模型总上下文窗口（输入+输出），非纯输入。可选常用档位或直接输入整数（1,000~20,000,000）；留空或选「跟随提供商」表示不覆盖此项。",
+        )
+        field(
+            2, "最大输出", self.output_var, presets=MODEL_OUTPUT_PRESETS,
+            tip="单次最大输出 tokens（128~20,000,000）。可选常用档位或直接输入；留空或选「跟随提供商」表示不覆盖此项。",
+        )
 
         caps = ttk.Frame(inner, style="Card.TFrame")
         caps.grid(row=1, column=0, columnspan=3, sticky="w", pady=(px(10), px(4)))
@@ -875,46 +1008,13 @@ class ModelDialog(BaseDialog):
             ).grid(row=row_idx, column=0, columnspan=3, sticky="w", pady=(px(8), 0))
             row_idx += 1
 
-        raw_ctx = model.get("contextWindow")
-        try:
-            ctx_val_int = int(raw_ctx) if raw_ctx is not None else None
-        except (TypeError, ValueError):
-            ctx_val_int = None
-        ctx_cap = int(app.limits.get("maxContext") or 0)
-        if ctx_val_int is None:
-            ctx_effective = ctx_cap if ctx_cap > 0 else None
-            ctx_capped = False
-        elif ctx_cap > 0 and ctx_val_int > ctx_cap:
-            ctx_effective, ctx_capped = ctx_cap, True
-        else:
-            ctx_effective, ctx_capped = ctx_val_int, False
-        out_val = model.get("maxOutput")
-        cap = int(app.limits.get("maxOutput") or 0)
-        try:
-            out_val_int = int(out_val) if out_val is not None else None
-        except (TypeError, ValueError):
-            out_val_int = None
-        if out_val_int is None:
-            effective = cap if cap > 0 else None
-            capped = False
-        elif cap > 0 and out_val_int > cap:
-            effective, capped = cap, True
-        else:
-            effective, capped = out_val_int, False
-        notes = (
-            f"导出限制：上下文 {format_tokens(ctx_effective)}" + (" ↓" if ctx_capped else "")
-            + f" / 输出 {format_tokens(effective)}" + (" ↓" if capped else "")
+        self.limit_note_label = ttk.Label(
+            inner, text="", style="CardFaint.TLabel", wraplength=px(580), justify="left", anchor="w",
         )
-        cut_notes = []
-        if ctx_capped:
-            cut_notes.append(f"上下文按上限 {format_tokens(ctx_cap)} 截断")
-        if capped:
-            cut_notes.append(f"输出按上限 {format_tokens(cap)} 截断")
-        if cut_notes:
-            notes += "（" + "；".join(cut_notes) + "）"
-        ttk.Label(inner, text=notes, style="CardFaint.TLabel", wraplength=px(540)).grid(
-            row=row_idx, column=0, columnspan=3, sticky="w", pady=(px(8), 0)
-        )
+        self.limit_note_label.grid(row=row_idx, column=0, columnspan=3, sticky="ew", pady=(px(8), 0))
+        self.context_var.trace_add("write", self._refresh_limit_note)
+        self.output_var.trace_add("write", self._refresh_limit_note)
+        self._refresh_limit_note()
 
         self.result_label = tk.Label(
             inner, text="", font=font(9), bg=CARD, fg=MUTED, anchor="w", justify="left", wraplength=px(540),
@@ -947,8 +1047,53 @@ class ModelDialog(BaseDialog):
                 pass
 
     @staticmethod
+    def _apply_model_preset(var, presets):
+        matched, value = match_token_preset(presets, var.get())
+        if matched:
+            var.set("" if value is None else str(value))
+
+    @staticmethod
+    def _preview_int(text, min_value, max_value):
+        raw = text.strip().replace(",", "")
+        if not raw:
+            return None, ""
+        try:
+            number = int(raw)
+        except ValueError:
+            return None, "必须是整数"
+        if number < min_value or number > max_value:
+            return None, f"需在 {format_tokens(min_value)}~{format_tokens(max_value)} 之间"
+        return number, ""
+
+    def _refresh_limit_note(self, *_args):
+        ctx_val, ctx_err = self._preview_int(self.context_var.get(), 1000, 20_000_000)
+        out_val, out_err = self._preview_int(self.output_var.get(), 128, 20_000_000)
+        errors = []
+        if ctx_err:
+            errors.append(f"上下文 {ctx_err}")
+        if out_err:
+            errors.append(f"最大输出 {out_err}")
+        if errors:
+            self.limit_note_label.configure(
+                text="输入提示：" + "；".join(errors) + "（留空表示跟随提供商）",
+                style="CardWarn.TLabel",
+            )
+            return
+        ctx_cap = int(self.app.limits.get("maxContext") or 0)
+        out_cap = int(self.app.limits.get("maxOutput") or 0)
+        text = build_model_limit_preview(ctx_val, out_val, ctx_cap, out_cap)
+        if ctx_val is not None and out_val is not None and out_val > ctx_val:
+            text += (
+                "；最大输出超过上下文窗口，请调低后再保存"
+                f"（否则会被压至 {format_tokens(max(1024, ctx_val // 2))}）"
+            )
+            self.limit_note_label.configure(text=text, style="CardDanger.TLabel")
+            return
+        self.limit_note_label.configure(text=text, style="CardFaint.TLabel")
+
+    @staticmethod
     def _parse_optional_int(text, name, min_value, max_value):
-        value = text.strip()
+        value = text.strip().replace(",", "")
         if not value:
             return None
         try:
@@ -963,17 +1108,28 @@ class ModelDialog(BaseDialog):
         if self._busy or self.closed:
             return
         try:
-            patch = {
-                "displayName": self.name_var.get().strip(),
-                "contextWindow": self._parse_optional_int(self.context_var.get(), "上下文 tokens", 1000, 20_000_000),
-                "maxOutput": self._parse_optional_int(self.output_var.get(), "最大输出", 128, 20_000_000),
-                "vision": self.vision_var.get(),
-                "reasoning": self.reasoning_var.get(),
-                "tools": self.tools_var.get(),
-            }
+            ctx = self._parse_optional_int(self.context_var.get(), "上下文 tokens", 1000, 20_000_000)
+            out = self._parse_optional_int(self.output_var.get(), "最大输出", 128, 20_000_000)
         except ValueError as exc:
             self.result_label.configure(text=str(exc), fg=DANGER)
             return
+        if ctx is not None and out is not None and out > ctx:
+            self.result_label.configure(
+                text=f"最大输出（{format_tokens(out)}）不能超过上下文窗口（{format_tokens(ctx)}），请调整后再保存。",
+                fg=DANGER,
+            )
+            return
+        display_name = self.name_var.get().strip()
+        patch: dict[str, Any] = {
+            "displayName": display_name,
+            "vision": self.vision_var.get(),
+            "reasoning": self.reasoning_var.get(),
+            "tools": self.tools_var.get(),
+        }
+        if ctx is not None:
+            patch["contextWindow"] = ctx
+        if out is not None:
+            patch["maxOutput"] = out
         overrides = json.loads(json.dumps(self.connection.get("overrides") or {}))
         overrides[self.model_id] = patch
         self._set_busy(True)
@@ -982,7 +1138,7 @@ class ModelDialog(BaseDialog):
         def ok(_result):
             if not self.closed:
                 self.close()
-            self.app.after_model_edited(self.model_id, "能力值已保存：" + (patch.get("displayName") or self.model_id))
+            self.app.after_model_edited(self.model_id, "能力值已保存：" + (display_name or self.model_id))
 
         def fail(exc):
             if self.closed:

@@ -1948,7 +1948,7 @@ class ApiTests(unittest.TestCase):
         status, plan_payload = self.plan(
             {
                 "selections": [{"connectionId": connection["id"], "modelIds": ["mock-vision-1"]}],
-                "limits": {"maxOutput": 30000, "contextMode": "input", "contextIncludesOutput": True},
+                "limits": {"maxOutput": 30000},
                 "targets": [{"id": "dsh", "enabled": True, "options": {"keyMode": "env"}}],
             }
         )
@@ -2154,7 +2154,6 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("test-key", json_text(config))
         mock_provider_doc = find_item(config["providers"], "id", "mock-provider")
         self.assertTrue(any(m["id"] == "mock-vision-1" for m in mock_provider_doc["models"]))
-        self.assertEqual(config["limits"]["contextMode"], "input")
 
         status, prefs = self.request(
             "/api/preferences",
@@ -2166,8 +2165,6 @@ class ApiTests(unittest.TestCase):
                 "limits": {
                     "maxOutput": 30000,
                     "maxContext": 131072,
-                    "contextMode": "input",
-                    "contextIncludesOutput": True,
                 },
             },
         )
@@ -2179,7 +2176,7 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(config["agents"]["opencode"].get("writeDefault"))
         self.assertEqual(
             config["limits"],
-            {"maxOutput": 30000, "maxContext": 131072, "contextMode": "input", "contextIncludesOutput": True},
+            {"maxOutput": 30000, "maxContext": 131072},
         )
 
         find_item(config["providers"], "id", "mock-provider")["name"] = "Mock Provider Edited"

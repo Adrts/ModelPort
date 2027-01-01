@@ -59,8 +59,6 @@ def normalize_limits(raw) -> dict:
     return {
         "maxOutput": max_out,
         "maxContext": max_ctx,
-        "contextMode": "window" if raw.get("contextMode") == "window" else "input",
-        "contextIncludesOutput": raw.get("contextIncludesOutput", True) is not False,
     }
 
 
@@ -294,7 +292,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
         footer = tk.Frame(bottom, bg=SIDEBAR)
         footer.pack(fill="x", pady=(px(8), 0))
-        self.version_label = tk.Label(footer, text="v0.3.1", font=mono(8), bg=SIDEBAR, fg=SIDEBAR_MUTED)
+        self.version_label = tk.Label(footer, text="v0.3.2", font=mono(8), bg=SIDEBAR, fg=SIDEBAR_MUTED)
         self.version_label.pack(side="left")
 
     def _build_menu(self):
@@ -730,7 +728,7 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
         if self.mode == "preview":
             self.render_review()
         self.render_sidebar_summary()
-        version = self.app_info.get("version") or "0.3.1"
+        version = self.app_info.get("version") or "0.3.2"
         self.version_label.configure(text=f"v{version}")
         self.root.title(f"ModelPort · 模型港  v{version}")
         self.update_status_summary()

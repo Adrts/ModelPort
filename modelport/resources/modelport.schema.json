@@ -193,7 +193,7 @@
     "limits": {
       "type": "object",
       "additionalProperties": false,
-      "description": "导出时的统一限制：输出上限、上下文上限，以及上下文字段按最大输入还是上下文窗口写出。",
+      "description": "导出时的统一限制：输出上限、上下文上限。",
       "properties": {
         "maxOutput": {
           "type": "integer",
@@ -206,15 +206,6 @@
           "minimum": 0,
           "maximum": 20000000,
           "description": "所有模型的最大上下文上限（tokens，输入+输出总窗口）；0 表示不限制。模型未声明上下文时按此上限写入，自身上下文更小时保留自身值。"
-        },
-        "contextMode": {
-          "type": "string",
-          "enum": ["input", "window"],
-          "description": "input = 上下文列写出最大输入（整体窗口 - 有效输出）；window = 写出整体上下文窗口（输入 + 输出）。"
-        },
-        "contextIncludesOutput": {
-          "type": "boolean",
-          "description": "提供商返回的上下文是否包含输出。true 时最大输入 = 上下文 - 有效输出，整体窗口 = 上下文；false 时上下文本身是输入，整体窗口 = 上下文 + 有效输出。"
         }
       }
     },

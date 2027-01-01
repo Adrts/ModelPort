@@ -43,6 +43,9 @@ DIFF_DEL_BG = "#FCE8E6"
 DIFF_DEL_FG = "#8B1E1E"
 DIFF_HUNK_BG = "#E8F1FB"
 DIFF_HUNK_FG = "#1F4E8C"
+TOOLTIP_BG = "#F8FAFC"
+TOOLTIP_FG = "#334155"
+TOOLTIP_BORDER = BORDER
 
 UI_FONT = "Microsoft YaHei UI"
 MONO_FONT = "Consolas"
@@ -280,12 +283,26 @@ def combo(parent, textvariable, values, width=18, **kwargs):
     widget = ttk.Combobox(
         parent, textvariable=textvariable, values=list(values), state="readonly", width=width, **kwargs
     )
+    _bind_combo_cleanup(widget)
+    return widget
 
+
+def editable_combo(parent, textvariable, values, width=18, **kwargs):
+    kwargs.setdefault("exportselection", False)
+    kwargs.setdefault("state", "normal")
+    widget = ttk.Combobox(parent, textvariable=textvariable, values=list(values), width=width, **kwargs)
+    _bind_combo_cleanup(widget, move_focus=False)
+    return widget
+
+
+def _bind_combo_cleanup(widget, move_focus=True):
     def _drop_highlight():
         try:
             widget.selection_clear()
         except tk.TclError:
             pass
+        if not move_focus:
+            return
         try:
             if widget.focus_get() is not widget:
                 return
@@ -395,34 +412,119 @@ def make_check_icons():
 
 
 class Tooltip:
-    def __init__(self, widget, text=""):
+    def __init__(self, widget, text="", delay=450):
         self.widget = widget
         self.text = text
+        self.delay = delay
         self.tip = None
-        widget.bind("<Enter>", self._show, add="+")
-        widget.bind("<Leave>", self._hide, add="+")
+        self._after_id = None
+        self._hovering = False
+        self._suppressed = False
+        widget.bind("<Enter>", self._on_enter, add="+")
+        widget.bind("<Leave>", self._on_leave, add="+")
+        widget.bind("<ButtonPress>", self._on_press, add="+")
+        widget.bind("<FocusIn>", self._on_focus_in, add="+")
+        widget.bind("<MouseWheel>", self._on_focus_in, add="+")
+        widget.bind("<<ComboboxSelected>>", self._on_focus_in, add="+")
+        widget.bind("<Destroy>", self._on_destroy, add="+")
+
+    def _cancel_pending(self):
+        if self._after_id is not None:
+            try:
+                self.widget.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+
+    def _hide_tip(self):
+        tip, self.tip = self.tip, None
+        if tip is not None:
+            try:
+                tip.destroy()
+            except tk.TclError:
+                pass
+
+    def _on_enter(self, _event=None):
+        self._hovering = True
+        if self._suppressed:
+            return
+        self._cancel_pending()
+        try:
+            self._after_id = self.widget.after(self.delay, self._show)
+        except tk.TclError:
+            self._after_id = None
+
+    def _on_leave(self, _event=None):
+        self._hovering = False
+        self._suppressed = False
+        self._cancel_pending()
+        self._hide_tip()
+
+    def _on_press(self, _event=None):
+        self._suppressed = True
+        self._cancel_pending()
+        self._hide_tip()
+
+    def _on_focus_in(self, _event=None):
+        self._cancel_pending()
+        self._hide_tip()
+
+    def _on_destroy(self, event=None):
+        if event is not None and getattr(event, "widget", None) is not self.widget:
+            return
+        self._cancel_pending()
+        self._hide_tip()
 
     def _show(self, _event=None):
-        if not self.text or self.tip:
+        self._after_id = None
+        if not self.text or self.tip or not self._hovering or self._suppressed:
             return
-        x = self.widget.winfo_rootx() + px(12)
-        y = self.widget.winfo_rooty() + self.widget.winfo_height() + px(4)
-        self.tip = tk.Toplevel(self.widget)
-        self.tip.wm_overrideredirect(True)
-        self.tip.wm_geometry(f"+{x}+{y}")
+        try:
+            if not self.widget.winfo_exists() or not self.widget.winfo_ismapped():
+                return
+            if self.widget.instate(["disabled"]):
+                return
+        except (tk.TclError, AttributeError):
+            return
+
+        tip = tk.Toplevel(self.widget)
+        tip.withdraw()
+        tip.wm_overrideredirect(True)
+        try:
+            tip.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        inner = tk.Frame(
+            tip, bg=TOOLTIP_BG,
+            highlightbackground=TOOLTIP_BORDER, highlightcolor=TOOLTIP_BORDER,
+            highlightthickness=1, bd=0,
+        )
+        inner.pack(fill="both", expand=True)
         tk.Label(
-            self.tip,
+            inner,
             text=self.text,
-            bg="#222C36",
-            fg="#FFFFFF",
+            bg=TOOLTIP_BG,
+            fg=TOOLTIP_FG,
             font=font(8),
-            padx=px(7),
-            pady=px(4),
-            wraplength=px(360),
+            padx=px(8),
+            pady=px(5),
+            wraplength=px(320),
             justify="left",
         ).pack()
+        tip.update_idletasks()
+
+        width, height = tip.winfo_reqwidth(), tip.winfo_reqheight()
+        work_left, work_top, work_w, work_h = work_area(self.widget)
+        x = self.widget.winfo_rootx() + px(4)
+        x = max(work_left + px(4), min(x, work_left + work_w - width - px(4)))
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + px(6)
+        if y + height > work_top + work_h - px(4):
+            above_y = self.widget.winfo_rooty() - height - px(6)
+            if above_y >= work_top + px(4):
+                y = above_y
+        tip.wm_geometry(f"{width}x{height}+{x}+{y}")
+        tip.deiconify()
+        self.tip = tip
 
     def _hide(self, _event=None):
-        if self.tip:
-            self.tip.destroy()
-            self.tip = None
+        self._on_leave(_event)
