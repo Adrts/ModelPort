@@ -28,6 +28,7 @@ from .theme import (
     px,
 )
 from modelport import resource_path
+from modelport.core.paths import resolve_data_dir, resolve_home
 from .page_models import ModelsMixin
 from .page_review import ReviewMixin
 from .page_targets import TargetsMixin
@@ -125,29 +126,55 @@ class MainApp(ModelsMixin, TargetsMixin, ReviewMixin):
 
     # ------------------------------------------------------------------ window / prefs
     def _ui_prefs_path(self) -> Path:
+        return Path(resolve_data_dir(resolve_home())) / "ui.json"
+
+    @staticmethod
+    def _legacy_ui_prefs_path() -> Path:
         appdata = os.environ.get("APPDATA")
         if appdata:
-            base = Path(appdata) / "ModelPort"
-        else:
-            base = Path.home() / ".config" / "modelport"
-        return base / "ui.json"
+            return Path(appdata) / "ModelPort" / "ui.json"
+        return Path.home() / ".config" / "modelport" / "ui.json"
+
+    @staticmethod
+    def _read_ui_prefs_file(path: Path) -> dict | None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        return data if isinstance(data, dict) else None
 
     def _load_ui_prefs(self) -> dict:
-        try:
-            return json.loads(self.ui_prefs_path.read_text(encoding="utf-8"))
-        except Exception:
+        if self.ui_prefs_path.is_file():
+            return self._read_ui_prefs_file(self.ui_prefs_path) or {}
+        legacy = self._legacy_ui_prefs_path()
+        if legacy == self.ui_prefs_path or not legacy.is_file():
             return {}
+        migrated = self._read_ui_prefs_file(legacy)
+        if migrated is None:
+            return {}
+        if self._write_ui_prefs(migrated):
+            try:
+                legacy.unlink()
+                legacy.parent.rmdir()
+            except OSError:
+                pass
+        return migrated
 
-    def save_ui_prefs(self):
+    def _write_ui_prefs(self, prefs: dict) -> bool:
         try:
             self.ui_prefs_path.parent.mkdir(parents=True, exist_ok=True)
-            data = {
-                "reasoningMode": self.reasoning_mode,
-                "capabilityModes": dict(self.capability_modes),
-            }
-            self.ui_prefs_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.ui_prefs_path.write_text(
+                json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            return True
         except Exception:
-            pass
+            return False
+
+    def save_ui_prefs(self):
+        self._write_ui_prefs({
+            "reasoningMode": self.reasoning_mode,
+            "capabilityModes": dict(self.capability_modes),
+        })
 
     def _configure_window(self):
         self.root.title("ModelPort · 模型港")

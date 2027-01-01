@@ -108,8 +108,9 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 | `state.json` | 运行时缓存：`connections`、`backups`、`preferences`、`settings`、`headerOwnership` |
 | `credentials.json` | API Key 映射（`{version, updatedAt, keys}`），POSIX 权限 0600 |
 | `backups/<时间戳>-<短id>/` | 写入前复制的目标文件（0600，最多保留 200 条记录） |
+| `ui.json` | 桌面端 UI 偏好（`reasoningMode`、`capabilityModes`） |
 
-桌面端少量 UI 偏好（`reasoningMode`、`capabilityModes`）保存在 `%APPDATA%/ModelPort/ui.json`（非 Windows 为 `~/.config/modelport/ui.json`）。
+桌面端 UI 偏好（`reasoningMode`、`capabilityModes`）保存在数据目录下的 `ui.json`，与其他配置统一存放；旧位置 `%APPDATA%/ModelPort/ui.json`（非 Windows 为 `~/.config/modelport/ui.json`）会在启动时自动迁移并清理。
 
 ### 内部配置（版本 2）
 
