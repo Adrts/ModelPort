@@ -95,7 +95,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 | `build.ps1` / `build.sh` | Windows / Linux x64 便携版打包脚本（PyInstaller） |
 | `start.cmd` / `start.ps1` / `start.sh` | 各平台启动器（保持行为一致） |
 | `tests/` | Python `unittest`（unit + e2e）与测试支持（mock provider、UI fixture） |
-| `pyproject.toml` | 项目元数据（版本、Python 版本要求、包目录） |
+| `pyproject.toml` | 项目元数据与依赖声明（名称、版本、Python 版本要求、依赖） |
 
 ## 4. 数据与存储
 
