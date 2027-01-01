@@ -95,7 +95,7 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 | `build.ps1` / `build.sh` | Windows / Linux x64 便携版打包脚本（PyInstaller） |
 | `start.cmd` / `start.ps1` / `start.sh` | 各平台启动器（保持行为一致） |
 | `tests/` | Python `unittest`（unit + e2e）与测试支持（mock provider、UI fixture） |
-| `pyproject.toml` | 项目元数据（版本、Python 版本要求、包目录） |
+| `pyproject.toml` | 项目元数据与依赖声明（名称、版本、Python 版本要求、依赖） |
 
 ## 4. 数据与存储
 
@@ -108,8 +108,9 @@ ModelPort 是一个本地桌面工具：接收模型服务的 Base URL 与 API K
 | `state.json` | 运行时缓存：`connections`、`backups`、`preferences`、`settings`、`headerOwnership` |
 | `credentials.json` | API Key 映射（`{version, updatedAt, keys}`），POSIX 权限 0600 |
 | `backups/<时间戳>-<短id>/` | 写入前复制的目标文件（0600，最多保留 200 条记录） |
+| `ui.json` | 桌面端 UI 偏好（`reasoningMode`、`capabilityModes`） |
 
-桌面端少量 UI 偏好（`reasoningMode`、`capabilityModes`）保存在 `%APPDATA%/ModelPort/ui.json`（非 Windows 为 `~/.config/modelport/ui.json`）。
+桌面端 UI 偏好（`reasoningMode`、`capabilityModes`）保存在数据目录下的 `ui.json`，与其他配置统一存放；旧位置 `%APPDATA%/ModelPort/ui.json`（非 Windows 为 `~/.config/modelport/ui.json`）会在启动时自动迁移并清理。
 
 ### 内部配置（版本 2）
 
