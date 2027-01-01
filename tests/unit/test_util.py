@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -35,6 +36,7 @@ from modelport.core.yaml import parse_yaml, stringify_yaml
 from modelport.core.yaml_edit import update_dsh_providers, yaml_scalar
 from modelport.ui.dialogs import ModelDialog
 from modelport.ui.page_targets import TargetsMixin
+from modelport.ui.theme import BORDER, TOOLTIP_BG, TOOLTIP_BORDER, TOOLTIP_FG, Tooltip
 from modelport.ui.util import (
     EXPORT_CONTEXT_PRESETS,
     EXPORT_OUTPUT_PRESETS,
@@ -935,6 +937,88 @@ class TokenPresetTests(unittest.TestCase):
         focus_box["current"] = None
         mixer._sync_limits_ui()
         self.assertEqual(mixer.max_context_var.get(), "131,072")
+
+
+class TooltipTests(unittest.TestCase):
+    def _fake_widget(self):
+        handlers: dict[str, Any] = {}
+        pending: dict[str, Any] = {}
+        cancelled: list[str] = []
+
+        def fake_after(delay, callback):
+            key = f"after-{len(pending) + 1}"
+            pending[key] = (delay, callback)
+            return key
+
+        widget = SimpleNamespace(
+            handlers=handlers,
+            pending=pending,
+            cancelled=cancelled,
+            bind=lambda event, cb, add=None: handlers.__setitem__(event, cb),
+            after=fake_after,
+            after_cancel=lambda key: (cancelled.append(key), pending.pop(key, None)),
+        )
+        return widget, handlers, pending, cancelled
+
+    def test_tooltip_palette_is_soft_light(self):
+        self.assertEqual(TOOLTIP_BG, "#F8FAFC")
+        self.assertEqual(TOOLTIP_FG, "#334155")
+        self.assertEqual(TOOLTIP_BORDER, BORDER)
+        # 柔和的浅色气泡，不再是高反差黑底白字
+        self.assertNotEqual(TOOLTIP_BG, "#222C36")
+        self.assertNotEqual(TOOLTIP_FG, "#FFFFFF")
+
+    def test_tooltip_delays_show_and_cancels_on_leave(self):
+        widget, handlers, pending, cancelled = self._fake_widget()
+        tip = Tooltip(widget, "提示文本", delay=450)
+        tip._show = mock.Mock()  # 避免无头环境下创建真实 Toplevel
+
+        handlers["<Enter>"]()
+        self.assertEqual(len(pending), 1)
+        delay = next(iter(pending.values()))[0]
+        self.assertEqual(delay, 450)
+        tip._show.assert_not_called()
+
+        handlers["<Leave>"]()
+        self.assertEqual(len(pending), 0)
+        self.assertEqual(len(cancelled), 1)
+        tip._show.assert_not_called()
+
+    def test_tooltip_click_suppresses_until_mouse_leaves(self):
+        widget, handlers, pending, _cancelled = self._fake_widget()
+        tip = Tooltip(widget, "提示文本", delay=10)
+        fake_tip_window = mock.Mock()
+        tip.tip = fake_tip_window
+
+        handlers["<ButtonPress>"]()
+        self.assertTrue(tip._suppressed)
+        self.assertIsNone(tip.tip)
+        fake_tip_window.destroy.assert_called_once()
+
+        handlers["<Enter>"]()
+        self.assertEqual(len(pending), 0)
+
+        handlers["<Leave>"]()
+        self.assertFalse(tip._suppressed)
+        self.assertFalse(tip._hovering)
+
+        handlers["<Enter>"]()
+        self.assertEqual(len(pending), 1)
+
+    def test_tooltip_combobox_events_and_destroy_clean_up(self):
+        widget, handlers, _pending, _cancelled = self._fake_widget()
+        tip = Tooltip(widget, "提示文本", delay=10)
+        tip._show = mock.Mock()
+
+        handlers["<Enter>"]()
+        handlers["<<ComboboxSelected>>"]()
+        self.assertEqual(len(tip.widget.pending), 0)
+
+        handlers["<Enter>"]()
+        tip.tip = mock.Mock()
+        handlers["<Destroy>"](SimpleNamespace(widget=widget))
+        self.assertIsNone(tip.tip)
+        self.assertEqual(len(tip.widget.pending), 0)
 
 
 if __name__ == "__main__":
