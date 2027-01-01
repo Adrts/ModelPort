@@ -43,6 +43,7 @@ from modelport.ui.util import (
     MODEL_CONTEXT_PRESETS,
     MODEL_OUTPUT_PRESETS,
     build_model_limit_preview,
+    fit_window_to_work_area,
     match_token_preset,
     preset_labels,
 )
@@ -1019,6 +1020,37 @@ class TooltipTests(unittest.TestCase):
         handlers["<Destroy>"](SimpleNamespace(widget=widget))
         self.assertIsNone(tip.tip)
         self.assertEqual(len(tip.widget.pending), 0)
+
+
+class FitWindowToWorkAreaTests(unittest.TestCase):
+    def test_normal_screen_keeps_desired_size_and_centering(self):
+        work = (0, 0, 2560, 1528)
+        anchor = (400, 300, 1800, 1100)
+        side, top_off = 11, 45
+        w, h, gx, gy = fit_window_to_work_area(960, 705, anchor, work, 24, 540, 360, outer_insets=(side, top_off))
+        self.assertEqual((w, h), (960, 705))
+        self.assertEqual(gx + side, 400 + (1800 - 960) // 2)
+        self.assertEqual(gy + top_off, 300 + (1100 - 705) // 2)
+
+    def test_small_high_dpi_work_area_clamps_outer_frame_inside_work(self):
+        cases = [
+            ((0, 0, 1366, 728), (120, 40, 1100, 600), 8, 30),    # 768p @125% work area
+            ((0, 0, 1920, 1032), (100, 10, 1700, 960), 11, 45),  # 1080p @150%
+            ((0, 0, 2560, 1368), (40, 30, 2400, 1250), 15, 60),  # 1440p @200%
+            ((-1920, 0, 1920, 1040), (-1700, 50, 1500, 900), 11, 45),  # 副屏负坐标工作区
+        ]
+        for work, anchor, side, top_off in cases:
+            margin = 24
+            bottom = side + 2
+            for desired_w, desired_h in ((960, 990), (1280, 1320)):
+                w, h, gx, gy = fit_window_to_work_area(
+                    desired_w, desired_h, anchor, work, margin, 540, 360, outer_insets=(side, top_off)
+                )
+                # Outer frame stays strictly inside work area with margin
+                self.assertGreaterEqual(gx, work[0] + margin)
+                self.assertGreaterEqual(gy, work[1] + margin)
+                self.assertLessEqual(gx + w + 2 * side, work[0] + work[2] - margin + 1)
+                self.assertLessEqual(gy + h + top_off + bottom, work[1] + work[3] - margin + 1)
 
 
 if __name__ == "__main__":

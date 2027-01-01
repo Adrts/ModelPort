@@ -73,6 +73,42 @@ def match_token_preset(
     return False, None
 
 
+def fit_window_to_work_area(
+    width: int,
+    height: int,
+    anchor_client: tuple[int, int, int, int],
+    work: tuple[int, int, int, int],
+    margin: int,
+    min_width: int,
+    min_height: int,
+    outer_insets: tuple[int, int] = (0, 0),
+) -> tuple[int, int, int, int]:
+    """Fit client size inside work area and return (client_w, client_h, geom_x, geom_y).
+
+    geometry +X+Y uses outer frame origin; outer_insets is (side border, title-bar top inset).
+    """
+    work_x, work_y, work_w, work_h = work
+    side = max(0, outer_insets[0])
+    top_off = max(0, outer_insets[1])
+    bottom = side + 2
+
+    cap_w = max(1, work_w - 2 * margin - 2 * side)
+    cap_h = max(1, work_h - 2 * margin - top_off - bottom)
+    w = max(1, min(max(int(min_width), int(width)), cap_w))
+    h = max(1, min(max(int(min_height), int(height)), cap_h))
+
+    ax, ay, aw, ah = anchor_client
+    cx_target = ax + (aw - w) // 2
+    cy_target = ay + (ah - h) // 2
+    min_cx = work_x + margin + side
+    min_cy = work_y + margin + top_off
+    max_cx = max(min_cx, work_x + work_w - margin - side - w)
+    max_cy = max(min_cy, work_y + work_h - margin - bottom - h)
+    cx = max(min_cx, min(cx_target, max_cx))
+    cy = max(min_cy, min(cy_target, max_cy))
+    return w, h, cx - side, cy - top_off
+
+
 def effective_capped_tokens(raw_value: int | None, cap: int) -> tuple[int | None, bool]:
     if raw_value is None:
         return (cap if cap > 0 else None), False

@@ -38,6 +38,7 @@ from .util import (
     MODEL_OUTPUT_PRESETS,
     build_model_limit_preview,
     copy_to_clipboard,
+    fit_window_to_work_area,
     format_size,
     format_time,
     format_tokens,
@@ -555,18 +556,34 @@ class ProviderDialog(BaseDialog):
         root.pack(fill="both", expand=True)
         root.grid_rowconfigure(2, weight=1)
         root.grid_columnconfigure(0, weight=1)
-        ttk.Label(root, text="编辑提供商" if self.editing else "添加提供商", style="Title.TLabel").grid(
-            row=0, column=0, sticky="w"
-        )
-        ttk.Label(
+        self._form_title = ttk.Label(root, text="编辑提供商" if self.editing else "添加提供商", style="Title.TLabel")
+        self._form_title.grid(row=0, column=0, sticky="w")
+        self._form_subtitle = ttk.Label(
             root,
             text="更改协议或地址后会清空已发现的模型。" if self.editing
             else "填写连接信息并测试获取模型；密钥仅保存在本机。",
             style="Subtitle.TLabel", wraplength=px(560),
-        ).grid(row=1, column=0, sticky="w", pady=(px(3), px(10)))
+        )
+        self._form_subtitle.grid(row=1, column=0, sticky="w", pady=(px(3), px(10)))
 
-        form_card = card(root)
-        form_card.grid(row=2, column=0, sticky="nsew")
+        form_body = ttk.Frame(root, style="TFrame")
+        form_body.grid(row=2, column=0, sticky="nsew")
+        form_body.grid_rowconfigure(0, weight=1)
+        form_body.grid_columnconfigure(0, weight=1)
+        root.grid_rowconfigure(2, weight=1, minsize=px(80))
+
+        self._form_scroll_needed = False
+        self._form_canvas = tk.Canvas(form_body, bg=BG, highlightthickness=0, bd=0)
+        self._form_scrollbar = ttk.Scrollbar(form_body, orient="vertical", command=self._form_canvas.yview)
+        self._form_canvas.configure(yscrollcommand=self._form_scrollbar.set)
+        self._form_canvas.grid(row=0, column=0, sticky="nsew")
+
+        form_card = card(self._form_canvas)
+        self._form_card = form_card
+        self._form_canvas_item = self._form_canvas.create_window(0, 0, window=form_card, anchor="nw")
+        self._form_canvas.bind("<Configure>", self._on_form_canvas_configure, add="+")
+        form_card.bind("<Configure>", self._sync_form_scrollbar, add="+")
+
         form = ttk.Frame(form_card, style="Card.TFrame")
         form.pack(fill="x", padx=px(14), pady=px(12))
 
@@ -637,6 +654,7 @@ class ProviderDialog(BaseDialog):
 
         footer = tk.Frame(root, bg=BG)
         footer.grid(row=3, column=0, sticky="ew", pady=(px(10), 0))
+        self._form_footer = footer
         self.cancel_btn = secondary_button(footer, "取消", self.close)
         self.cancel_btn.pack(side="right")
         self.save_only_btn = secondary_button(footer, "仅保存", lambda: self._save(False))
@@ -656,6 +674,9 @@ class ProviderDialog(BaseDialog):
                 self.advanced_frame.pack(fill="x", pady=(px(2), px(4)), before=self.error_label)
         self._sync_chrome()
         self.top.bind("<Return>", lambda _e: self._save(True) if not self._busy else None)
+        self._bind_form_wheel(self._form_canvas)
+        for child in self._iter_widgets(form_card):
+            self._bind_form_wheel(child)
         self._resize_form()
         self.show()
         try:
@@ -663,16 +684,98 @@ class ProviderDialog(BaseDialog):
         except tk.TclError:
             pass
 
-    def _resize_form(self):
-        h = self._expanded_h if self._advanced_visible else self._collapsed_h
+    @staticmethod
+    def _iter_widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from ProviderDialog._iter_widgets(child)
+
+    def _bind_form_wheel(self, widget):
         try:
+            widget.bind("<MouseWheel>", self._on_form_mousewheel, add="+")
+        except tk.TclError:
+            pass
+
+    def _on_form_mousewheel(self, event):
+        if self._form_scroll_needed and event.delta:
+            direction = -3 if event.delta > 0 else 3
+            self._form_canvas.yview_scroll(direction, "units")
+        return "break"
+
+    def _on_form_canvas_configure(self, event):
+        self._form_canvas.itemconfigure(self._form_canvas_item, width=max(1, event.width))
+        self._sync_form_scrollbar()
+
+    def _sync_form_scrollbar(self, _event=None):
+        if not self._form_canvas.winfo_exists():
+            return
+        try:
+            canvas_w = max(1, self._form_canvas.winfo_width())
+            self._form_canvas.configure(scrollregion=(0, 0, canvas_w, self._form_card.winfo_reqheight()))
+            need = self._form_card.winfo_reqheight() > self._form_canvas.winfo_height() + 2
+            if need != self._form_scroll_needed:
+                self._form_scroll_needed = need
+                if need:
+                    self._form_scrollbar.grid(row=0, column=1, sticky="ns")
+                else:
+                    self._form_scrollbar.grid_remove()
+            if not need:
+                self._form_canvas.yview_moveto(0.0)
+        except tk.TclError:
+            pass
+
+    def _form_chrome_height(self):
+        return (
+            self._form_title.winfo_reqheight()
+            + self._form_subtitle.winfo_reqheight()
+            + px(3 + 10)
+            + self._form_footer.winfo_reqheight()
+            + px(10)
+            + px(16 * 2)
+        )
+
+    def _update_form_minsize(self, max_w=None, max_h=None):
+        try:
+            self.top.update_idletasks()
+            _wl, _wt, work_w, work_h = theme.work_area(self.top)
+            chrome_h = self._form_chrome_height()
+            min_w = max(px(420), self._form_card.winfo_reqwidth() + px(14 * 2 + 2) + px(20 * 2))
+            min_h = chrome_h + px(110)
+            cap_w = max(1, work_w - px(48)) if max_w is None else max(1, min(max_w, work_w - px(48)))
+            cap_h = max(1, work_h - px(48)) if max_h is None else max(1, min(max_h, work_h - px(48)))
+            mw = max(1, min(min_w, cap_w))
+            mh = max(1, min(min_h, cap_h))
+            self.top.minsize(int(mw), int(mh))
+        except tk.TclError:
+            pass
+
+    def _resize_form(self):
+        base_h = self._expanded_h if self._advanced_visible else self._collapsed_h
+        try:
+            self.top.update_idletasks()
+            work_left, work_top, work_w, work_h = theme.work_area(self.top)
+            side = max(1, self.top.winfo_rootx() - self.top.winfo_x())
+            top_off = max(1, self.top.winfo_rooty() - self.top.winfo_y())
+            needed_h = self._form_chrome_height() + self._form_card.winfo_reqheight()
+            desired_h = max(base_h, needed_h)
+            margin = px(16)
             rx = self.app.root.winfo_rootx()
             ry = self.app.root.winfo_rooty()
             rw = self.app.root.winfo_width()
             rh = self.app.root.winfo_height()
-            x = rx + max(0, (rw - self._dlg_w) // 2)
-            y = ry + max(0, (rh - h) // 2)
-            self.top.geometry(f"{self._dlg_w}x{h}+{x}+{y}")
+            w, h, gx, gy = fit_window_to_work_area(
+                self._dlg_w,
+                desired_h,
+                (rx, ry, rw, rh),
+                (work_left, work_top, work_w, work_h),
+                margin,
+                px(360),
+                px(240),
+                outer_insets=(side, top_off),
+            )
+            self._update_form_minsize(max_w=w, max_h=h)
+            self.top.geometry(f"{w}x{h}+{gx}+{gy}")
+            self.top.after_idle(self._sync_form_scrollbar)
         except tk.TclError:
             pass
 
@@ -714,6 +817,8 @@ class ProviderDialog(BaseDialog):
             self.key_label.configure(text="API Key")
             hint = "留空表示无鉴权端点。"
         self.key_hint.configure(text=hint)
+        if hasattr(self, "_form_canvas"):
+            self.top.after_idle(self._sync_form_scrollbar)
 
     def _apply_key_visibility(self):
         self.key_entry.configure(show="" if self.show_key_var.get() else "•")
