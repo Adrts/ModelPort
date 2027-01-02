@@ -252,6 +252,16 @@ adapter = {
 - `sanitize_options` 会纠正目标不支持的密钥模式：不支持 `env` 时优先回退到 `none`，不会静默升级为明文。
 - 适配器使用的 `ctx.options.configPath` 已由 planner 校验并解析为绝对路径。
 
+### 6.1.1 各助手使用注意事项
+
+- **OpenCode**：写入 V2 `providers` 格式；V1 旧配置请先按官方指南迁移。使用环境变量写法时，启动前需设置对应变量。
+- **MiMo Code**：写入 `provider` 格式，重新打开后在 `/models` 中选择模型。
+- **Pi**：只写 `models.json`，不改 `settings.json`。如果 `auth.json` 中保存了同一提供商的凭据，会优先于 `models.json` 的 `apiKey`；写完后执行 `/reload` 或重启。
+- **Oh My Pi**：写入 `models.yml`，不改 `config.yml`；环境变量写法写入裸变量名，必须在启动 OMP 前设置且非空。写回 YAML 会丢失注释；包含锚点、别名或标签的 YAML 会被拒绝写入。写完后重启 OMP。
+- **ZCode**：仅支持明文密钥和 `schemaVersion` 为 1 的个人配置；应用后约一秒自动生效，无需重启。
+- **DeepSeek Harness**：只写环境变量引用（`apiKeyEnv`），不会写入明文 Key；配置会在下一次请求时读取。
+- **VS Code**：只替换 `vendor` 为 `customendpoint` 的自定义端点分组。模型必须支持工具调用才会出现在 Agent 模型选择器中；未声明的上下文 / 输出会用保守默认值补齐。写完后重新加载 VS Code 窗口；使用 Copilot harness 时还需启用 `chat.agentHost.byokModels.enabled`。
+
 ### 6.2 添加新适配器
 
 1. 在 `modelport/core/targets.py` 增加目标元数据（含 `allowedBasenames`、`keyModes`、`compatibleProtocols`、`defaults`、`hint`）。
@@ -333,7 +343,7 @@ adapter = {
 - 模型请求仅跟随 `http/https` 重定向；跨域或 HTTPS→HTTP 降级时清除鉴权与自定义请求头，避免密钥泄露。
 - 响应预览与错误消息中的密钥会被打码；`reveal` 是显式接口，仅用于用户主动查看/导出。
 - 前端不监听端口，不存在本地 HTTP 被局域网访问或跨站请求的攻击面。
-- 明文密钥可能出现在 OpenCode/MiMo/Pi/OMP/ZCode 配置、VS Code `requestHeaders`、备份文件与「显示密钥」/「导出」结果中；预览和界面会提醒用户不要提交或公开。
+- 明文密钥可能出现在 OpenCode/MiMo/Pi/OMP/ZCode 配置、VS Code `requestHeaders`、备份文件与「显示密钥」/「导出」结果中；预览和界面会提醒用户不要提交或公开。VS Code 的明文写法会把密钥写入模型级请求头，可能被 Settings Sync 同步，请谨慎使用。
 
 ## 11. 构建与打包
 
@@ -381,6 +391,9 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - ZCode 对未知字段要求严格，适配器刻意不透传已有规则中的未知字段；若 ZCode 更新字段集合需同步 `zcode.py`。
 - VS Code 适配器仅管理 `vendor: "customendpoint"` 分组；路径计算依赖 `home` 与 `APPDATA` 的关系，在 `AMC_HOME` 指向非默认目录时需显式提供 `APPDATA` 或使用自定义配置路径。
 - Python 实现为逐字节复刻旧 Node 输出，`modelport/core/util.py` 内保留了 `js_json_dumps`、JS 数字/真值/舍入语义等兼容层；修改序列化逻辑时需同步更新单元测试与基准对比。
+- 产品范围限制：暂不支持 Codex 与 Claude Code；只支持 OpenAI Chat Completions / OpenAI Responses / Anthropic Messages 三种协议，不直接支持 Google Gemini 原生协议（可经提供 OpenAI 兼容接口的网关接入）；只写入对话模型和用户级配置，不写项目级配置。
+- 模型能力不按名称推断，缺少的字段留空，可手动补全；VS Code 必填字段会用保守默认值补齐并提醒。
+- 备份与凭据都是本机明文文件，不是加密保险库。
 
 ## 14. 外部参考
 
@@ -391,3 +404,19 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - ZCode：[文档](https://zcode.z.ai)、[配置说明](https://zcode.z.ai/docs/configuration)
 - DeepSeek Harness：[仓库](https://github.com/deepseek-ai/deepseek-harness)、`@deepseek-ai/dsh-llm-pi-ai`
 - VS Code：[Add model providers and local models](https://code.visualstudio.com/docs/agent-customization/model-providers)、[AI language models in VS Code](https://code.visualstudio.com/docs/copilot/customization/language-models)
+
+## 附录：常见问题（FAQ）
+
+| 现象 | 处理 |
+| --- | --- |
+| `HTTP 401/403` | API Key 错误或没有模型权限；确认 Key 没有多余空格。 |
+| `HTTP 404` | Base URL 可能多了或少了 `/v1`；改地址后重新发现。 |
+| 发现到 0 个模型 | 服务可能没有实现 `GET /models`；在高级设置里填写模型发现路径，或先「仅保存」后手动补充模型。 |
+| 写入后不生效 | 重启对应助手；Pi 可执行 `/reload`；VS Code 重新加载窗口。 |
+| Pi 的 Key 不生效 | 检查 `auth.json` 中是否有同一提供商的凭据，更新或移除它，或改用环境变量写法。 |
+| OMP 提示缺少密钥 | 环境变量写法需要启动前设置并保持非空；也可改用明文写法。 |
+| OMP / DSH 写到了错误的 profile | 在「导出目标」中填写自定义路径，或设置对应环境变量。 |
+| VS Code 里看不到模型 | 确认模型支持工具调用，并在 ModelPort 中将工具调用设为开启；重新加载窗口。 |
+| VS Code 模型 401 | 明文模式会在模型请求头中写密钥，覆盖密钥库设置；改选「不写密钥」重新应用，再在 VS Code 中设置 Key。 |
+| 恢复写坏的配置 | 菜单「文件 → 配置备份…」选择历史备份后点「恢复所选」。 |
+| 使用公司代理 | 设置 `HTTPS_PROXY` / `HTTP_PROXY` 后启动 ModelPort。 |
